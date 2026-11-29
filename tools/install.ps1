@@ -17,12 +17,10 @@ $Data = $modData
 if (-not (Test-Path (Join-Path $win64 'ue4ss\UE4SS.dll'))) { throw "UE4SS not found under $win64 - install RE-UE4SS v4.0.0 first" }
 $dll = Join-Path $root 'build\xinput1_3.dll'
 if (-not (Test-Path $dll)) { throw "build\xinput1_3.dll missing - run tools\build.bat first" }
-# v4.46 Lua requires the latest native interfaces. Never silently install an older proxy.
+# Reject stale builds before replacing installed files.
 $nativeNames = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dll))
-foreach ($export in @('wsmod_interact_sphere', 'wsmod_save_fixed')) {
-  if (-not $nativeNames.Contains($export)) {
-    throw "Native DLL missing $export. Restore matching v4.46 native source and rebuild before installing."
-  }
+foreach ($marker in @('wsmod loaded v4.48', 'wsmod_interact_sphere', 'wsmod_walk_rebuild')) {
+  if (-not $nativeNames.Contains($marker)) { throw "Native DLL missing '$marker'; run tools\build.bat first." }
 }
 
 # Fail before copying the DLL if a release was unpacked incompletely.

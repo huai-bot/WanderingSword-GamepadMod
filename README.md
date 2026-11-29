@@ -12,7 +12,7 @@
 | UE4SS | RE-UE4SS v4.0.0 |
 | 编译器 | Visual Studio（MSVC x64，C++17） |
 
-原生逻辑依赖当前游戏版本，包括交互过滤、保存流程、送礼对象布局和随从渲染函数。游戏更新后需重新确认，不能仅凭 DLL 加载成功判断兼容。
+原生逻辑依赖当前游戏版本，包括交互过滤、送礼对象布局和随从渲染函数。游戏更新后需重新确认，不能仅凭 DLL 加载成功判断兼容。
 
 ## 功能
 
@@ -21,10 +21,7 @@
 - 右摇杆不再模拟鼠标，A 不再转换为鼠标左键；游戏原有键鼠操作不受影响
 - 独立交互球默认半径 90（可配置），不扩大原有碰撞球；原生过滤只允许原版可交互对象
 
-**自动存档**
-- 每 120 秒请求一次自动存档，按现实时间计时；战斗、对话、菜单、加载或角色未落地时延后，恢复安全后再存
-- 使用模组绘制的固定预览，跳过画面截图；保留游戏原生 NPC 快照，先写独占临时文件、成功后发布自动槽和配置。失败时回滚并重试，不静默退回旧保存方式
-- 丢失的原生接口已重写：采用原版 NPC 深拷贝语义，不复刻旧 DLL 的快照性能裁剪；对未知游戏版本禁用该接口
+模组不再每 120 秒触发存档。游戏自带的自动存档和手动存档保持原样。
 
 **世界地图**
 - 单按 View 打开世界地图，再按一次关闭。
@@ -32,8 +29,8 @@
 - 城镇优先落在客栈门外，门口无法确认时找当前场景提供住宿的掌柜；两者都不可用则落在原版入口。野外和副本使用原版入口，不使用上次离开的位置。没有可靠入口的场景显示「无入口」。
 - 面板操作：摇杆/十字键或方向键/WASD 选择，LB/RB 或 Q/E/Tab 切换区域，A/回车/空格传送，B/Esc/F 关闭（不使用鼠标点击）
 
-**步行队伍外观（可选）**
-- `walk_appearance=1` 时，骑行使用主角当前装扮的站立和行走动画，队友徒步跟随。移速和怪物是否追逐仍按真实坐骑判定。设回 0 恢复原版显示。
+**坐骑快跑与队友跟随**
+- 新安装默认开启 `walk_appearance=1`：装备坐骑时，主角仍以当前装扮徒步快跑，队友在身后跟随。移速和怪物是否追逐仍按真实坐骑判定。设回 0 恢复原版显示。
 - 传送到新场景后单独恢复外观；队友停稳后保持朝向。战后重叠的队友优先回到战前相对位置，没有合适旧站位时才另找可站立的位置。
 
 **送礼**
@@ -58,7 +55,7 @@
 1. 安装 UE4SS v4.0.0 到 `<游戏>\Wandering_Sword\Binaries\Win64\`（`dwmapi.dll` + `ue4ss\`）
 2. 编译原生部分：`tools\build.bat`（生成 `build\xinput1_3.dll`）
 3. 正常退出游戏后安装：`powershell -File tools\install.ps1`（默认备份放在 `D:\TOOLS\dshdata\dshbackup\WanderingSword-install_<时间>\`，保留目录结构；可用 `-Backup` 指定已有备份目录，明确不需要备份时用 `-NoBackup`）
-4. 启动游戏。安装时默认关闭两个 UE4SS 日志窗口，但仍写日志：[UE4SS.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/UE4SS.log>) 中应出现 `[GamepadTweaks] v4.47 loaded`，[wsmod.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/Mods/GamepadTweaks/Data/wsmod.log>) 中应出现 `wsmod loaded v4.47`。加载成功不等于功能验证通过，还需确认交互过滤和定时保存日志没有禁用/失败提示
+4. 启动游戏。安装时默认关闭两个 UE4SS 日志窗口，但仍写日志：[UE4SS.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/UE4SS.log>) 中应出现 `[GamepadTweaks] v4.48 loaded`，[wsmod.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/Mods/GamepadTweaks/Data/wsmod.log>) 中应出现 `wsmod loaded v4.48`。这些日志只表示加载成功。
 
 卸载：删除 `Win64\xinput1_3.dll`，并在 `ue4ss\Mods\mods.txt` 里把 `GamepadTweaks` 改为 `0`。
 
@@ -75,7 +72,7 @@ DLL 与 Lua 从安装位置推导同一 DATA 目录：`<Win64>\ue4ss\Mods\Gamepa
 | 段 | 键 | 说明 | 生效 |
 |---|---|---|---|
 | `[interact]` | `range` | 交互判定半径（原值 35） | 3 秒内 |
-| `[appearance]` | `walk_appearance` | 步行队伍外观，保留速度/效果（默认 0） | 1 秒内 |
+| `[appearance]` | `walk_appearance` | 坐骑显示为徒步快跑，队友跟随；保留坐骑速度和效果（默认 1） | 1 秒内 |
 | `[gift]` | `gift_hide_unavailable` | 隐藏当前不能送的礼物（默认 1），喜好按关系刷新 | 0.5 秒内 |
 | `[backpack]` | `auto_sort` | 打开人物界面自动整理 | 即时 |
 | | `default_sort` | 1 珍贵 2 时间 3 价钱 4 类型 | 即时 |
@@ -99,18 +96,17 @@ DLL 与 Lua 从安装位置推导同一 DATA 目录：`<Win64>\ue4ss\Mods\Gamepa
 
 ```bat
 tools\test\offline.bat
-python tools\test\verify_save_layout.py "D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\JH-Win64-Shipping.exe"
+python tools\test\verify_interaction.py "D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\JH-Win64-Shipping.exe"
 ```
 
-第一项用独立夹具检查原生输入、传送面板鼠标消息、交互过滤以及文件发布/回滚。第二项使用 Python 3 标准库，只读核验游戏版本、代码指纹、私有副本重定位和交互调用点；不匹配时退出失败。
-Lua 还需语法检查。离线检查和 DLL 成功加载均不能替代实机测试，尤其是自动存档及游戏更新后的兼容性。
+第一项检查手柄输入、传送面板和交互过滤。第二项只读核对游戏版本和交互过滤签名，供游戏更新时使用。
+Lua 还需语法检查。离线检查和 DLL 成功加载均不能替代实机测试，尤其是游戏更新后的兼容性。
 
 ## 目录
 
 ```
 src/native/wsmod.cpp       xinput1_3 代理 DLL：手柄过滤、传送面板、键盘钩子、随从/送礼原生读取
 src/native/interact_filter.inc  独立交互球过滤（版本/签名校验）
-src/native/save_fixed.inc       固定预览自动存档、临时文件发布与失败回滚
 src/native/xinput1_3.def   导出表（含序号 100-103）
 src/lua/main.lua           UE4SS Lua 模组 GamepadTweaks：游戏状态检测、传送、背包、交互半径、维护用命令通道
 data/places.txt            传送地点表（由游戏 Maps / CourierStation 表整理）

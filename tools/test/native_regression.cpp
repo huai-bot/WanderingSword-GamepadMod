@@ -58,56 +58,8 @@ static void TestInput() {
     MenuProc(nullptr, WM_APP+10, CMD_CLOSE, 0);
     Check(!g_menuOpen, "keyboard/gamepad close command remains active");
 }
-static void TestSaveAbi() {
-    int key = 0;
-    InterlockedExchangePointer(&Runtime()->ownerLua, &key);
-    Check(wsmod_save_fixed(&key) == 3, "fixed save refuses unsupported executable, returns retry stack count");
-    Check(wsmod_save_fixed(nullptr) == 2, "fixed save rejects nonowner without touching game state");
-    InterlockedExchangePointer(&Runtime()->ownerLua, nullptr);
-}
-static void Put(const wchar_t* path, const char* text) {
-    FILE* file = nullptr;
-    Check(_wfopen_s(&file, path, L"wb") == 0 && file, "open private test fixture");
-    Check(fwrite(text, 1, strlen(text), file) == strlen(text), "write private test fixture");
-    fclose(file);
-}
-static bool Contains(const wchar_t* path, const char* text) {
-    FILE* file = nullptr; char buffer[64] = {};
-    if (_wfopen_s(&file, path, L"rb") != 0 || !file) return false;
-    fread(buffer, 1, sizeof(buffer)-1, file); fclose(file);
-    if (strcmp(buffer, text) != 0) fwprintf(stderr, L"fixture %ls contains '%hs', expected '%hs'\n", path, buffer, text);
-    return strcmp(buffer, text) == 0;
-}
-static void TestPublication() {
-    using namespace FixedTimerSave;
-    wchar_t temporary[MAX_PATH] = {}, directory[MAX_PATH] = {};
-    Check(GetTempPathW(MAX_PATH, temporary) > 0, "get offline fixture directory");
-    swprintf_s(directory, L"%lswsmod-test-%lu-%llu", temporary, GetCurrentProcessId(), GetTickCount64());
-    Check(CreateDirectoryW(directory, nullptr) != FALSE, "create exclusive offline fixture directory");
-    Attempt attempt{}; attempt.stages = 2;
-    for (unsigned i = 0; i < 2; ++i) {
-        auto& file = attempt.file[i];
-        swprintf_s(file.target, L"%ls\\%u.txt", directory, i);
-        swprintf_s(file.temp, L"%ls\\%u.tmp", directory, i);
-        file.ready = file.created = true;
-        Put(file.target, "old"); Put(file.temp, "new");
-    }
-    Check(Publish(attempt), "publish both files successfully");
-    Check(Contains(attempt.file[0].target, "new") && Contains(attempt.file[1].target, "new"), "new slot and config agree");
-    attempt.error = 0;
-    for (auto& file : attempt.file) { file.ready = file.created = true; Put(file.temp, "rollback candidate"); }
-    HANDLE lock = CreateFileW(attempt.file[1].target, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    Check(lock != INVALID_HANDLE_VALUE, "lock only private config fixture");
-    Check(!Publish(attempt), "config publication failure is reported");
-    if (attempt.fatal || attempt.error == 0) fwprintf(stderr, L"rollback failure: error=%lu fatal=%d fixture=%ls\n", attempt.error, attempt.fatal ? 1 : 0, directory);
-    Check(attempt.error != 0 && !attempt.fatal, "config lock does not cause fatal rollback failure");
-    CloseHandle(lock);
-    Check(Contains(attempt.file[0].target, "new") && Contains(attempt.file[1].target, "new"), "config failure rolls back prior slot");
-    for (auto& file : attempt.file) { DeleteFileW(file.temp); DeleteFileW(file.target); }
-    Check(RemoveDirectoryW(directory) != FALSE, "remove only exclusive offline fixture directory");
-}
 int main() {
-    TestInteraction(); TestInput(); TestSaveAbi(); TestPublication();
+    TestInteraction(); TestInput();
     printf("PASS: %d offline native checks; no game process or player saves accessed\n", checks);
     return 0;
 }

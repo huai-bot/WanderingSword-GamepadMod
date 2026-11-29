@@ -241,7 +241,6 @@ static std::wstring ReadSmallFile(const wchar_t* name) {
 }
 
 #include "interact_filter.inc"
-#include "save_fixed.inc"
 
 // Gift receiver is not reflected. Lua supplies a live, class-checked gift-backpack VM on the game thread.
 // Validate the native vtable for v1.24.32 before reading its receiver; never infer it from the team tab.
@@ -930,7 +929,7 @@ static BOOL CALLBACK InitReal(PINIT_ONCE, PVOID, PVOID*) {
     p101 = (PFN_101)GetProcAddress(g_real, (LPCSTR)101);
     p102 = (PFN_1DW)GetProcAddress(g_real, (LPCSTR)102);
     p103 = (PFN_1DW)GetProcAddress(g_real, (LPCSTR)103);
-    Log("wsmod loaded v4.47 (pid=%lu dll=%p)", GetCurrentProcessId(), g_self);
+    Log("wsmod loaded v4.48 (pid=%lu dll=%p)", GetCurrentProcessId(), g_self);
     CreateThread(nullptr, 0, MenuThread, nullptr, 0, nullptr);
     CreateThread(nullptr, 0, PollThread, nullptr, 0, nullptr);
     HANDLE audio = CreateThread(nullptr, 0, AudioThread, nullptr, 0, nullptr);

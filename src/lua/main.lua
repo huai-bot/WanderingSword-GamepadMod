@@ -1,4 +1,4 @@
-print("[GamepadTweaks] v4.47 loaded\n")
+print("[GamepadTweaks] v4.48 loaded\n")
 -- Everything runs from ONE game-thread loop (LoopInGameThreadWithDelay). Earlier versions queued a new
 -- ExecuteInGameThread callback from several LoopAsync timers; UE4SS 4.0 occasionally frees such a queued
 -- callback early ("Ref was not function") and the game crashes. A single registered loop avoids that.
@@ -841,7 +841,7 @@ function WALK.formation(pawn, level, members, clock)
 end
 local function taskWalkAppearance()
   local clock = RUNTIME.clock or now()
-  if clock >= WALK.cfgAt then WALK.cfg, WALK.cfgAt = iniNumber("walk_appearance", 0) == 1, clock + 1 end
+  if clock >= WALK.cfgAt then WALK.cfg, WALK.cfgAt = iniNumber("walk_appearance", 1) == 1, clock + 1 end
   if (not WALK.cfg and not WALK.on) or clock < WALK.findAt then return end
   WALK.findAt = clock + 0.08
   local pawn, lv, instance, level = WALK.field(); if not pawn then return end
@@ -934,54 +934,6 @@ local function taskBattle()
     lastBattle = b; inBattle = b; writeBattleFlag()
     print(string.format("[GamepadTweaks] battle=%s (spellbar=%s pawn=%s %s)\n", tostring(b), tostring(sigSpell), tostring(sigPawn), full:match("[^%.]+$") or "?"))
   end
-end
-
--- ---------------------------------------------------------------- 8b) periodic autosave (real seconds, never forced)
--- Keep the game's AutoSave path: its SaveSlot implementation still decides whether saving is allowed.
--- If the interval expires in battle, a dialog, a menu or a loading screen, retry when the field is safe.
-local AUTOSAVE_INTERVAL = 120
-local AUTOSAVE = { nextAt = nil, fixed = package.loadlib(DLLPATH,"wsmod_save_fixed") }
-local function taskAutoSave()
-  local pc, pawn, lv, full = stableWorld(); if not pc then return end
-  if not (full:find("BP_SceneHero", 1, true) or full:find("BP_WorldHero", 1, true)) then return end
-  local t = os.time()          -- wall clock: battle speed and paused game time cannot shorten the interval
-  if not AUTOSAVE.nextAt then AUTOSAVE.nextAt = t + AUTOSAVE_INTERVAL end
-  local manager = AUTOSAVE.manager
-  local instance = RUNTIME.viewport.GameInstance
-  if not live(manager) or not live(manager:GetOuter()) or manager:GetOuter():GetAddress() ~= instance:GetAddress() then
-    manager = nil
-    for _, candidate in ipairs(FindAllOf("SaveManager") or {}) do
-      local owner = live(candidate) and candidate:GetOuter()
-      if live(owner) and owner:GetAddress() == instance:GetAddress() then manager = candidate; break end
-    end
-    AUTOSAVE.manager, AUTOSAVE.slot, AUTOSAVE.still = manager, nil, nil
-  end
-  if not manager then return end
-  local index = manager.AutoSaveIndex
-  if AUTOSAVE.slot ~= nil and index ~= AUTOSAVE.slot then AUTOSAVE.nextAt = t + AUTOSAVE_INTERVAL end
-  AUTOSAVE.slot = index
-  if t < AUTOSAVE.nextAt then return end
-  if inFight or not onGround(pawn) or primeShown() or fieldMenu() then return end
-  if widgetShown("BPMV_BattleSpell_C") or not widgetShown("BPVE_HUD_NaviBtn_C") then return end
-  local ui = getUI(); if not ui or ui:ShouldDisableInput() then return end
-  local dialog = ui:GetDialogView()
-  if dialog and dialog:IsValid() and dialog:IsVisible() then return end
-  local pos, previous = pawn:K2_GetActorLocation(), AUTOSAVE.still
-  AUTOSAVE.still = {level=lv, x=pos.X, y=pos.Y, z=pos.Z, at=t}
-  if t < AUTOSAVE.nextAt + 10 then
-    if not previous or previous.level ~= lv or t-previous.at > 2 or (pos.X-previous.x)^2+(pos.Y-previous.y)^2+(pos.Z-previous.z)^2 > 4 then return end
-  end
-  AUTOSAVE.still = nil
-  local result
-  if AUTOSAVE.fixed then RUNTIME.call(function() result = AUTOSAVE.fixed("retry", "busy", "requested") end) end
-  if result == "busy" then return end
-  if result ~= "requested" then
-    AUTOSAVE.slot, AUTOSAVE.nextAt = manager.AutoSaveIndex, t + 15
-    print("[GamepadTweaks] autosave: fixed-save unavailable or write failed; retry in 15 s\n")
-    return
-  end
-  AUTOSAVE.nextAt = t + AUTOSAVE_INTERVAL
-  print("[GamepadTweaks] autosave: requested (120 s interval)\n")
 end
 
 -- ---------------------------------------------------------------- 9) character-screen backpack
@@ -2975,7 +2927,6 @@ local tasks = {
   { every = 10,  fn = taskBackpack },
   { every = 1,   fn = taskHide },
   { every = 1,   fn = taskSpeed },
-  { every = 50,  fn = taskAutoSave },
   { every = 1,   fn = taskWalkAppearance },
   { every = 5,   fn = taskGift },
   { every = 50,  fn = taskBulkSettings },

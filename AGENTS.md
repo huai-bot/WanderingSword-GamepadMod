@@ -6,7 +6,7 @@
 
 模组分两层，通过 `<Win64>\ue4ss\Mods\GamepadTweaks\Data\`（下称 DATA）里的小文件通信，路径从安装位置推导。
 
-安装备份默认放在 `D:\TOOLS\dshdata\dshbackup\`，不要恢复旧数据目录联接。原生源码丢失的 v4.46 交互/自动存档接口已在 v4.47 重写。
+安装备份默认放在 `D:\TOOLS\dshdata\dshbackup\`，不要恢复旧数据目录联接。独立交互球使用版本校验的原生接口；模组不负责定时存档。
 
 ```
 手柄 ──XInput──> xinput1_3.dll（本项目，src/native）──过滤后的状态──> 游戏
@@ -21,7 +21,7 @@ UE4SS ──Lua──> GamepadTweaks/Scripts/main.lua（src/lua）──反射�
 
 | 层 | 文件 | 运行位置 | 职责 |
 |---|---|---|---|
-| 原生 | `src/native/wsmod.cpp` | 游戏进程，作为 `xinput1_3.dll` 被游戏加载，再转调 `System32\xinput1_3.dll` | 手柄过滤、Start→B、View 切地图、传送面板 UI 和键盘钩子、倍速徽章/遮罩/静音、独立交互球过滤、固定预览自动存档 |
+| 原生 | `src/native/wsmod.cpp` | 游戏进程，作为 `xinput1_3.dll` 被游戏加载，再转调 `System32\xinput1_3.dll` | 手柄过滤、Start→B、View 切地图、传送面板 UI 和键盘钩子、倍速徽章/遮罩/静音、独立交互球过滤、骑行队友跟随 |
 | Lua | `src/lua/main.lua` | UE4SS，游戏线程 | 世界状态检测（地图、战斗、当前关卡）、到访记录、执行传送、背包排序/隐藏/高亮、交互半径、维护用命令通道 |
 
 ### DATA 目录文件协议
@@ -90,7 +90,7 @@ powershell -File tools\install.ps1
 2. **不要对 `Default__` 对象（CDO）调用函数**，也不要在世界未稳定时调用 `JHNeoUISubsystem` 的方法（如 `GetBattleModule`、`GetCurrentFightName`）。曾在主菜单 1 秒内崩溃。用 `live(o)` 过滤，世界相关逻辑先过 `stableWorld()`（切图后静默 5 秒，传送后 12 秒）。
 3. **不要 `ForEachUObject` 全量扫描。** 太重，也曾触发访问违例。用 `FindAllOf("类名")` 或 `StaticFindObject`。
 4. 写 Lua 文件**不要带 UTF-8 BOM**（UE4SS 报 `unexpected symbol near '<\239>'`）。PowerShell 用 `New-Object Text.UTF8Encoding $false`。
-5. 不恢复鼠标吸附、光标隐藏、模拟点击或 UI 几何扫描。游戏版本变化需重新验证原生交互/保存接口的签名；不允许猜偏移写游戏对象。
+5. 不恢复鼠标吸附、光标隐藏、模拟点击或 UI 几何扫描。游戏版本变化需重新验证原生交互和随从接口的签名；不允许猜偏移写游戏对象。
 6. UI 可见性要沿父链判断（`shownChain`），按钮自身 `IsVisible()` 为真并不代表在屏幕上（主菜单 1286 个按钮里只有 10 个真的显示）。
 7. `GetListItems()` 返回 Lua table，元素需要 `:get()` 解包；`TArray` 属性用 `:ForEach`。两者不要混用。
 8. **传送只调用 `ChangeSceneMap`**，它自己会开始加载；再调 `task:StartChangeMap()` 会加载两次并可能把角色放到地图外。到访点只记录角色在地面（`CharacterMovement` 非下坠、Walking/NavWalking）站稳 2 秒后的位置。
@@ -112,12 +112,12 @@ powershell -File tools\install.ps1
 - 交流用中文。
 - 用户在用电脑时，测试尽量在后台进行（不抢焦点、不注入手柄）；必须前台时先告诉用户。
 - 右摇杆不能模拟鼠标，A 不能模拟点击；传送面板仅用手柄或键盘操作。
-- 一次把需求做完再汇报，不要做一点停一点让用户测试；能自己验证的自己验证（读日志、测试实例、截图）。
+- 验证按改动范围做最少必要检查，不逐字节比对、不反复跑测试；不要让用户分步代测。
 
 ## 5. 已知问题和待办
 
 - DATA/DLL 路径已从安装位置推导，测试工具本机默认路径仍需按安装位置设置。
-- 交互/保存等原生接口仍绑定游戏 v1.24.32，签名不匹配时必须拒绝启用；固定保存不可用时不能静默降级。
+- 交互和随从等原生接口绑定游戏 v1.24.32，签名不匹配时必须拒绝启用。
 - 战斗判定依赖 `BP_FightSpectator_C` 作为 pawn 或战斗技能栏出现，特殊战斗（切磋、擂台、小游戏）未逐一验证。
 - 跨图传送用 `AsyncTaskChangeSceneMap.ChangeSceneMap` 进原版入口；`taskArrival` 只在目标世界检查地面、导航和可走出的路线，再定位到客栈、掌柜或入口。同图不重新加载。
 - 掉出地图后游戏会销毁角色（日志 `is outside the world bounds`），此时 `pc.Pawn` 为空，用 `ChangeSceneMap` 回到该图的 PlayerStart 可以恢复（2026-11-22 实际救援过一次）。

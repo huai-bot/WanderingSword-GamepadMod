@@ -8,7 +8,7 @@
 - 资源包 `Wandering_Sword\Content\Paks\Wandering_Sword-WindowsNoEditor.pak`（V11，未加密，Zlib，约 28.9 万条目），可用 [repak](https://github.com/trumank/repak) `list` / `get`
 - 手柄通过 `XINPUT1_3.dll` 读取（同时加载了 `xinput1_4`、`dinput8`，但代理 `xinput1_3` 即可生效）
 - `UObject::ProcessEvent` 位于模块基址 + `0x179A420`，在 `UObject` 虚表第 67 项
-- 存档：`%LOCALAPPDATA%\Wandering_Sword\Saved\<steamid>\SaveGames\*.sav`，`0.sav` 为自动存档
+- 存档：`%LOCALAPPDATA%\Wandering_Sword\Saved\<steamid>\SaveGames\*.sav`，`0.sav` 是普通存档槽，自动存档槽为 30–59
 
 ## 输入
 
@@ -23,7 +23,7 @@
 - 当前关卡：pawn 全名里 `.<关卡>:PersistentLevel`，例如 `LV_25_P`。
 - 交互检测：`BP_SceneHero` 里名为 `Sphere` 的 `SphereComponent`，资源默认半径 35（运行时读到 32），重叠事件 `HandleSphereBeginOverlap/EndOverlap`。改 `SetSphereRadius` 即可扩大范围，每次切图都会重建，需要重新设置。
 - `JHNeoUISubsystem`：`GotoDefaultStatus()`、`ShouldDisableInput()`、`GetDialogView()`、`CommonHandleGlobalNaviBtnClick(i)`、`OpenWorldMap()`、`OpenCourierStation(id)` 等。**不要在世界未就绪时调用**。
-- `SaveManager`（`BP_GameInstance_C` 子对象）：`LoadSlot(i)`、`SaveSlot(i, bAuto, name)`、`AutoSave()`。模组每 120 秒调用原有 `AutoSave()`，沿用游戏的存档检查；定时任务在现有游戏线程循环里每秒检查一次，用 `os.time()` 按现实时间计时，战斗、对话、菜单、加载或未落地时延后。
+- `SaveManager`（`BP_GameInstance_C` 子对象）：`LoadSlot(i)`、`SaveSlot(i, bAuto, name)`、`AutoSave()`。这些是游戏原生接口；模组不发起定时存档。
 
 ## 地图与传送
 
