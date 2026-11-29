@@ -1,7 +1,7 @@
 # Poll a read-only Lua probe through the cmd.lua channel and print every change.
 # usage: powershell -File poll_probe.ps1 -probe probe_nav.lua -seconds 80 [-gapMs 250]
 param([string]$probe = "probe_nav.lua", [int]$seconds = 80, [int]$gapMs = 250)
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
 $src = Get-Content "$W\tools\$probe" -Raw -Encoding UTF8
 $u = New-Object Text.UTF8Encoding $false
 $last = ''; $t0 = Get-Date

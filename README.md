@@ -1,6 +1,6 @@
 # WanderingSword-GamepadMod
 
-《逸剑风云决》(Wandering Sword, UE 4.26) 的手柄操作增强模组：右摇杆当鼠标、UI 吸附、世界地图驿路传送、背包自动整理/隐藏/高亮等。
+《逸剑风云决》(Wandering Sword, UE 4.26) 的手柄辅助模组：世界地图驿路传送、背包自动整理/隐藏/高亮等。
 
 > 接手开发（人或 AI agent）请先读 [AGENTS.md](AGENTS.md)，游戏内部结构见 [docs/GAME_INTERNALS.md](docs/GAME_INTERNALS.md)。
 
@@ -12,30 +12,25 @@
 | UE4SS | RE-UE4SS v4.0.0 |
 | 编译器 | Visual Studio（MSVC x64，C++17） |
 
-原生逻辑依赖当前游戏版本，包括 `ProcessEvent` 地址、送礼对象布局和随从渲染函数。游戏更新后需重新确认，不能仅凭 DLL 加载成功判断兼容。
+原生逻辑依赖当前游戏版本，包括交互过滤、保存流程、送礼对象布局和随从渲染函数。游戏更新后需重新确认，不能仅凭 DLL 加载成功判断兼容。
 
 ## 功能
 
-**右摇杆鼠标**
-- 右摇杆移动指针，速度恒定（推杆幅度只决定方向）；游戏内可实时调速：`View + 十字键`（↑↓ ±50，←→ ±200）或键盘 `[` `]`（Shift 为 ±200）
-- 指针使用游戏原版剑形图标，绘制在最上层，不会被游戏 UI 遮挡；游戏在前台时隐藏系统指针，并把指针限制在游戏窗口内
-- UI 吸附：指针经过按钮时减速，松开摇杆时吸到附近按钮中心
-- **鼠标优先**：用过右摇杆后 A = 鼠标左键；按十字键或推左摇杆后 A 恢复游戏原生功能（对话、选项、交互）
-- 战斗中自动停用以上全部功能，手柄完全交还游戏
-
 **按键**
 - Start 固定打开人物界面的「队伍」栏目，再按关闭；不再沿用上次的任务、武学或经脉栏目（原为系统菜单）
-- 交互判定半径从 35 扩大到 90（可配置）
+- 右摇杆不再模拟鼠标，A 不再转换为鼠标左键；游戏原有键鼠操作不受影响
+- 独立交互球默认半径 90（可配置），不扩大原有碰撞球；原生过滤只允许原版可交互对象
 
 **自动存档**
-- 每 120 秒请求一次游戏原有自动存档，按现实时间计时；战斗、对话、菜单、加载或角色未落地时延后，恢复安全后再存
+- 每 120 秒请求一次自动存档，按现实时间计时；战斗、对话、菜单、加载或角色未落地时延后，恢复安全后再存
+- 使用模组绘制的固定预览，跳过画面截图；保留游戏原生 NPC 快照，先写独占临时文件、成功后发布自动槽和配置。失败时回滚并重试，不静默退回旧保存方式
+- 丢失的原生接口已重写：采用原版 NPC 深拷贝语义，不复刻旧 DLL 的快照性能裁剪；对未知游戏版本禁用该接口
 
 **世界地图**
-- 单按 View 打开世界地图，再按一次关闭；按住 View 加十字键只调指针速度。
-- 地图打开时右摇杆交还游戏（原生拖拽、缩放）
+- 单按 View 打开世界地图，再按一次关闭。
 - 手柄 `Y` / 键盘 `F` 打开驿路传送面板。地点按区域和拼音首字母分组，只开放已到访的地点。
 - 城镇优先落在客栈门外，门口无法确认时找当前场景提供住宿的掌柜；两者都不可用则落在原版入口。野外和副本使用原版入口，不使用上次离开的位置。没有可靠入口的场景显示「无入口」。
-- 面板操作：摇杆/十字键选择，LB/RB 或 Q/E 切换区域，A/回车/鼠标点击传送，B/Esc 关闭
+- 面板操作：摇杆/十字键或方向键/WASD 选择，LB/RB 或 Q/E/Tab 切换区域，A/回车/空格传送，B/Esc/F 关闭（不使用鼠标点击）
 
 **步行队伍外观（可选）**
 - `walk_appearance=1` 时，骑行使用主角当前装扮的站立和行走动画，队友徒步跟随。移速和怪物是否追逐仍按真实坐骑判定。设回 0 恢复原版显示。
@@ -62,31 +57,23 @@
 
 1. 安装 UE4SS v4.0.0 到 `<游戏>\Wandering_Sword\Binaries\Win64\`（`dwmapi.dll` + `ue4ss\`）
 2. 编译原生部分：`tools\build.bat`（生成 `build\xinput1_3.dll`）
-3. 首次需要提取游戏指针图标：`powershell -File tools\extract_cursor.ps1`（游戏资源不随仓库分发）
-4. 正常退出游戏后安装：`powershell -File tools\install.ps1`（备份放在仓库同级 `backups\WanderingSword-install_<时间>\`，保留目录结构；可用 `-Backup` 指定已有备份目录，明确不需要备份时用 `-NoBackup`）
-5. 启动游戏。安装时默认关闭两个 UE4SS 日志窗口，但仍写日志：[UE4SS.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/UE4SS.log>) 中出现 `[GamepadTweaks] v4.x loaded`，[wsmod.log](<D:/TOOLS/AWSdata/WanderingSword/wsmod.log>) 中出现 `wsmod loaded` 即成功
+3. 正常退出游戏后安装：`powershell -File tools\install.ps1`（默认备份放在 `D:\TOOLS\dshdata\dshbackup\WanderingSword-install_<时间>\`，保留目录结构；可用 `-Backup` 指定已有备份目录，明确不需要备份时用 `-NoBackup`）
+4. 启动游戏。安装时默认关闭两个 UE4SS 日志窗口，但仍写日志：[UE4SS.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/UE4SS.log>) 中应出现 `[GamepadTweaks] v4.47 loaded`，[wsmod.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/Mods/GamepadTweaks/Data/wsmod.log>) 中应出现 `wsmod loaded v4.47`。加载成功不等于功能验证通过，还需确认交互过滤和定时保存日志没有禁用/失败提示
 
 卸载：删除 `Win64\xinput1_3.dll`，并在 `ue4ss\Mods\mods.txt` 里把 `GamepadTweaks` 改为 `0`。
 
-## 本机资料位置
+## 运行数据位置
 
-本机项目已收束到 `D:\GAME\DST\项目资料\临时项目\WanderingSword\`：
-- `WanderingSword-GamepadMod\`：Git 仓库、源码、构建产物和离线分析资料。
-- `运行数据\`：原 DATA 内容，含配置、日志、测试工具、截图、解包资源和已有备份。
-- `历史游戏备份\`：从游戏目录收束的两份旧 DLL 备份。
-- `backups\`：以后安装的默认备份目录；本次沿用已有备份，不重复创建。
-
-旧地址 `D:\TOOLS\AWSdata\WanderingSword\` 仅保留目录联接，指向上述 `运行数据\`，供现有 DLL/Lua 的固定路径使用；没有第二份数据，后续输出也实际写入项目目录。请勿删除这条联接。
+DLL 与 Lua 从安装位置推导同一 DATA 目录：`<Win64>\ue4ss\Mods\GamepadTweaks\Data\`。
+配置、到访记录和通信文件均在此处；不再依赖旧目录或目录联接。更换游戏位置不需要改源码。
+安装脚本保留此目录中已有配置和到访记录，不自动搜索或搬运旧资料。
 
 ## 配置
 
-`D:\TOOLS\AWSdata\WanderingSword\wsmod.ini`（GBK 编码，模板见 `data/wsmod.ini`）：
+`<Win64>\ue4ss\Mods\GamepadTweaks\Data\wsmod.ini`（GBK 编码，模板见 [data/wsmod.ini](data/wsmod.ini)）：
 
 | 段 | 键 | 说明 | 生效 |
 |---|---|---|---|
-| `[mouse]` | `speed` | 指针速度（像素/秒） | 游戏内调速会自动写回 |
-| | `deadzone` | 摇杆死区 | 重启游戏 |
-| `[snap]` | `enable` / `radius` / `friction` | 吸附开关 / 吸附距离（1080p 基准）/ 按钮上减速百分比 | 重启游戏 |
 | `[interact]` | `range` | 交互判定半径（原值 35） | 3 秒内 |
 | `[appearance]` | `walk_appearance` | 步行队伍外观，保留速度/效果（默认 0） | 1 秒内 |
 | `[gift]` | `gift_hide_unavailable` | 隐藏当前不能送的礼物（默认 1），喜好按关系刷新 | 0.5 秒内 |
@@ -106,16 +93,30 @@
 | | `quick_mute` | 速战时临时静音本游戏（默认 1），退出后恢复原来的静音状态 | 下一场战斗 |
 | | `highlight_rgb` | 高亮颜色，sRGB 十六进制，默认 `5C6CFF` | 即时 |
 
+## 离线验证
+
+在仓库根目录执行（不启动游戏，不读写玩家存档）：
+
+```bat
+tools\test\offline.bat
+python tools\test\verify_save_layout.py "D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\JH-Win64-Shipping.exe"
+```
+
+第一项用独立夹具检查原生输入、传送面板鼠标消息、交互过滤以及文件发布/回滚。第二项使用 Python 3 标准库，只读核验游戏版本、代码指纹、私有副本重定位和交互调用点；不匹配时退出失败。
+Lua 还需语法检查。离线检查和 DLL 成功加载均不能替代实机测试，尤其是自动存档及游戏更新后的兼容性。
+
 ## 目录
 
 ```
-src/native/wsmod.cpp       xinput1_3 代理 DLL：手柄过滤、鼠标、指针/传送面板/调速提示叠加层、UI 几何读取
+src/native/wsmod.cpp       xinput1_3 代理 DLL：手柄过滤、传送面板、键盘钩子、随从/送礼原生读取
+src/native/interact_filter.inc  独立交互球过滤（版本/签名校验）
+src/native/save_fixed.inc       固定预览自动存档、临时文件发布与失败回滚
 src/native/xinput1_3.def   导出表（含序号 100-103）
-src/lua/main.lua           UE4SS Lua 模组 GamepadTweaks：游戏状态检测、传送、背包、交互半径、UI 扫描
+src/lua/main.lua           UE4SS Lua 模组 GamepadTweaks：游戏状态检测、传送、背包、交互半径、维护用命令通道
 data/places.txt            传送地点表（由游戏 Maps / CourierStation 表整理）
 data/landings.txt          每个关卡版本的原版入口、客栈门外位置和住宿 NPC
 data/wsmod.ini             默认配置
-tools/                     编译、安装、提取指针、截取游戏画面
+tools/                     编译、安装、离线回归测试、截取游戏画面（提取指针脚本仅作历史资料）
 docs/                      游戏内部结构、更新记录
 ```
 

@@ -27,7 +27,7 @@ static void RuntimeReceipt(void* lua) {
     for (const auto& c : g_runtimeCallers) if (c.lua == lua) { caller = &c; break; }
     if (!caller) return;
     auto* r = Runtime();
-    std::wstring path = DATA_DIR L"runtime_" + caller->token + L".txt";
+    std::wstring path = DataDirectory() + L"runtime_" + caller->token + L".txt";
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) {
         fprintf(f, "%d|%lu|%llu", RuntimeOwnsLua(lua) ? 1 : 0,
@@ -38,7 +38,7 @@ static void RuntimeReceipt(void* lua) {
 }
 extern "C" __declspec(dllexport) int wsmod_runtime_claim(void* lua) {
     char token[65] = {}; FILE* f = nullptr;
-    if (_wfopen_s(&f, DATA_DIR L"runtime_claim.req", L"rb") != 0 || !f) return 0;
+    if (_wfopen_s(&f, DataPath(L"runtime_claim.req").c_str(), L"rb") != 0 || !f) return 0;
     size_t n = fread(token, 1, 64, f); fclose(f);
     if (!n) return 0;
     for (size_t i = 0; i < n; ++i) if (!((token[i] >= '0' && token[i] <= '9') ||

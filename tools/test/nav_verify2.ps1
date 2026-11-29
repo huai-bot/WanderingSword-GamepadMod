@@ -1,6 +1,6 @@
 # v4.12 regression: d-pad + left stick + LT/RT on the character screen, and no visit of 属性/装备 at all.
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
-$DLL = 'D:\TOOLS\AWSdata\WanderingSword\tools\wspad\wspad5.dll'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
+$DLL = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\tools\wspad\wspad5.dll'
 $u = New-Object Text.UTF8Encoding $false
 $probe = Get-Content "$W\tools\probe_nav3.lua" -Raw -Encoding UTF8
 $logPath = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\UE4SS.log'

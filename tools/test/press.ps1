@@ -1,7 +1,7 @@
 param([string]$keys = "B", [string]$shot = "")
 # press keys via the injector (installs/uninstalls around it), then optionally take a screenshot
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
-$DLL = 'D:\TOOLS\AWSdata\WanderingSword\tools\wspad\wspad5.dll'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
+$DLL = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\tools\wspad\wspad5.dll'
 $u = New-Object Text.UTF8Encoding $false
 function Lua([string]$src) { Remove-Item "$W\cmd_out.txt" -ErrorAction SilentlyContinue; [IO.File]::WriteAllText("$W\cmd.lua", $src, $u); for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 50; if (Test-Path "$W\cmd_out.txt") { $r = Get-Content "$W\cmd_out.txt" -Raw -Encoding UTF8; if ($r -match '== done') { return (($r -replace "`r", "" -replace "== done", "").Trim()) } } }; return "(no reply)" }
 $null = Lua "local f = package.loadlib([[$DLL]], `"wspad_install`"); f(); W(`"i`")"

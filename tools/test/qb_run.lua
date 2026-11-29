@@ -1,7 +1,7 @@
 -- quick-battle experiment: auto battle on + hold TimeDilation at __TD until the fight ends; log turns and duration
 local TD = __TD or 20
 local MAX = __MAX
-local LOG = [[D:\TOOLS\AWSdata\WanderingSword\qb_run.txt]]
+local LOG = [[D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\qb_run.txt]]
 local function live(o) if not o or not o:IsValid() then return false end local ok, n = pcall(function() return o:GetFName():ToString() end) return ok and not n:find("^Default__") end
 local function L(s) local f = io.open(LOG, "a"); if f then f:write(string.format("%8.3f ", os.clock()) .. s .. "\n"); f:close() end end
 local pc = FindFirstOf("BP_PlayerController_C")

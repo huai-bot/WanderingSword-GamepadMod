@@ -4,14 +4,14 @@
 
 ## 1. 架构
 
-模组分两层，通过 `D:\TOOLS\AWSdata\WanderingSword\`（下称 DATA）里的小文件通信。
+模组分两层，通过 `<Win64>\ue4ss\Mods\GamepadTweaks\Data\`（下称 DATA）里的小文件通信，路径从安装位置推导。
 
-本机项目统一位于 `D:\GAME\DST\项目资料\临时项目\WanderingSword\`：仓库在 `WanderingSword-GamepadMod\`，DATA 实体在 `运行数据\`，旧 DATA 地址仅为兼容目录联接（勿删除）；历史备份、截图、工具、解包和离线资料均保留在项目内。后续不要另建散落目录；安装备份默认在仓库同级 `backups\`，已有备份不重复创建。
+安装备份默认放在 `D:\TOOLS\dshdata\dshbackup\`，不要恢复旧数据目录联接。原生源码丢失的 v4.46 交互/自动存档接口已在 v4.47 重写。
 
 ```
 手柄 ──XInput──> xinput1_3.dll（本项目，src/native）──过滤后的状态──> 游戏
-                  │  右摇杆→SendInput 鼠标；叠加层窗口（指针/传送面板/调速提示）
-                  │  读 map.flag / battle.flag；写 ptr.flag / teleport.req / scan_mid.txt
+                  │  叠加层窗口（传送面板）；键盘钩子
+                  │  读 map.flag / battle.flag；写 teleport.req / trig.req
                   ▼
                DATA\*.flag / *.txt / *.req
                   ▲
@@ -21,25 +21,22 @@ UE4SS ──Lua──> GamepadTweaks/Scripts/main.lua（src/lua）──反射�
 
 | 层 | 文件 | 运行位置 | 职责 |
 |---|---|---|---|
-| 原生 | `src/native/wsmod.cpp` | 游戏进程，作为 `xinput1_3.dll` 被游戏加载，再转调 `System32\xinput1_3.dll` | 手柄过滤、右摇杆鼠标、A 键鼠标优先、Start→B、View 调速、指针叠加层、传送面板 UI 和键盘钩子、UI 几何读取（`wsmod_scan` / `wsmod_commit` 导出给 Lua） |
-| Lua | `src/lua/main.lua` | UE4SS，游戏线程 | 世界状态检测（地图、战斗、当前关卡）、到访记录、执行传送、背包排序/隐藏/高亮、交互半径、UI 按钮扫描、维护用命令通道 |
+| 原生 | `src/native/wsmod.cpp` | 游戏进程，作为 `xinput1_3.dll` 被游戏加载，再转调 `System32\xinput1_3.dll` | 手柄过滤、Start→B、View 切地图、传送面板 UI 和键盘钩子、倍速徽章/遮罩/静音、独立交互球过滤、固定预览自动存档 |
+| Lua | `src/lua/main.lua` | UE4SS，游戏线程 | 世界状态检测（地图、战斗、当前关卡）、到访记录、执行传送、背包排序/隐藏/高亮、交互半径、维护用命令通道 |
 
 ### DATA 目录文件协议
 
 | 文件 | 写入方 | 内容 |
 |---|---|---|
-| `map.flag` | Lua | `1` = 世界地图打开（DLL 把右摇杆还给游戏，Y 打开传送面板） |
-| `battle.flag` | Lua | `1` = 战斗中（DLL 完全放行手柄、隐藏自绘指针） |
-| `ptr.flag` | DLL | `1` = 4 秒内用过右摇杆（Lua 只在此时扫描 UI） |
+| `map.flag` | Lua | `1` = 世界地图打开（Y 打开传送面板） |
+| `battle.flag` | Lua | `1` = 战斗中（DLL 除特殊映射外放行手柄） |
 | `cur.txt` | Lua | 当前关卡名，如 `LV_25_P` |
 | `visited.txt` | Lua | 已到访关卡；旧 `关卡|x|y|z` 行继续解锁，坐标不用于传送 |
 | `places.txt` | 仓库 data/ | `区域\t名称\t关卡,关卡\t驿站关卡\t驿站坐标` |
 | `landings.txt` | 仓库 data/ | 每行依次为关卡、原版入口、类别、客栈门外、住宿 NPC 及位置，制表符分隔 |
 | `teleport.req` | DLL | 目标关卡名；Lua 读取后删除，只按本地固定落点表执行 |
-| `scan_in.txt` / `scan_mid.txt` / `scan_ok.txt` | Lua/DLL | UI 扫描的两阶段交接（见 wsmod.cpp 注释） |
 | `cmd.lua` → `cmd_out.txt` | 开发者 | 维护通道：Lua 每秒检查，存在就在游戏线程执行一次并删除，`W(...)` 写输出 |
 | `npc_override.txt` | 开发者 | 测试用，强制背包逻辑把当前角色当成该 NPC id |
-| `cursor.png` | extract_cursor.ps1 | 游戏剑形指针 37×35 |
 | `wsmod.ini` | 用户 | 配置，GBK 编码 |
 | `wsmod.log` | DLL | 原生层日志 |
 
@@ -53,7 +50,7 @@ powershell -File tools\install.ps1
 ```
 
 - DLL 改完必须重启游戏；Lua 改完可在游戏里按 `Ctrl+R` 热重载（UE4SS 设置里已开 `EnableHotReloadSystem`），但修改调度循环后建议重启。
-- 必须正常退出游戏后安装；install.ps1 会拒绝向运行中的游戏安装。备份统一放在仓库同级 `backups\WanderingSword-install_<时间>\`，保留 game/data 目录结构；`-Backup` 可复用任务已有备份，不覆盖原始备份。用户明确要求不额外备份时可用 `-NoBackup`。
+- 必须正常退出游戏后安装；install.ps1 会拒绝向运行中的游戏安装。备份统一放在 `D:\TOOLS\dshdata\dshbackup\WanderingSword-install_<时间>\`，保留 game/data 目录结构；`-Backup` 可复用任务已有备份，不覆盖原始备份。用户明确要求不额外备份时可用 `-NoBackup`。
 - 安装时把 UE4SS `[Debug]` 的 `ConsoleEnabled` / `GuiConsoleEnabled` / `GuiConsoleVisible` 设为 0，只隐藏窗口，文件日志仍保留。
 - 编译后确认新 DLL 里真的包含你的改动（例如搜索新加的日志字符串），曾经出现过两次编辑互相覆盖、编出来的是旧代码。
 
@@ -63,10 +60,10 @@ powershell -File tools\install.ps1
 2. 启动测试实例：`Start-Process "<游戏>\JH.exe"`，等约 40 秒到主菜单。
 3. 读档（只读，不存档）：往 `cmd.lua` 写
    `local sm; for _,o in ipairs(FindAllOf("SaveManager")) do if o:IsValid() and not o:GetFName():ToString():find("^Default__") then sm=o end end; sm:LoadSlot(0)`
-   `0` 是自动存档槽。再等约 25 秒。
+   `0` 是普通存档槽；自动存档槽为 30–59。仅载入已知存在的备份副本，不猜测槽号。
 4. 打开人物界面：`JHNeoUIPrimeModuleVM` 的实例调用 `:Show()`，关闭用 `:Hide()`。
 5. 截图（不抢焦点）：`powershell -File tools\capture.ps1 -out x.png [-cx -cy -cw -ch 裁剪]`。
-6. 测完 `Stop-Process`，并恢复系统指针（`SystemParametersInfo(SPI_SETCURSORS)` + `ClipCursor(NULL)`），因为强杀时 DLL 来不及还原。
+6. 测完正常退出游戏，不强杀；模组不再修改或锁定系统指针。
 7. 测试前备份 `%LOCALAPPDATA%\Wandering_Sword\Saved\<steamid>\`，测试后确认存档修改时间没变。
 
 ### 不抢前台的测试（用户在用电脑时优先用这些）
@@ -79,7 +76,7 @@ powershell -File tools\install.ps1
 
 ### 注入手柄按键做自动测试（不用重启游戏）
 
-`tools/test/`（运行时文件在 `D:\TOOLS\AWSdata\WanderingSword\tools\`）：
+`tools/test/`（运行时文件在 `<DATA>\tools\`）：
 - `wspad.cpp` → `wspadN.dll`：Lua 用 `package.loadlib(dll, "wspad_install")()` 加载，把代理 DLL 里保存的系统 `XInputGetState` 指针换成自己的钩子，按 `pad.req` 脚本（每行 `按键[+按键] 毫秒` 或 `- 毫秒`）叠加按键，完成写 `pad_out.txt`；`wspad_uninstall` 还原。DLL 加载后文件被锁，改了要换文件名编译。
 - 手柄休眠断开后游戏不再读取 XInput：创建 `pad_connect.flag`（让 0 号手柄报告已连接）并给游戏窗口发 `WM_DEVICECHANGE`（0x219, wParam 7）。
 - `hot_reload.ps1`：游戏在前台时发 Ctrl+R 热重载并等日志；`install_reload.ps1`：游戏内语法检查 → 安装 → 关闭人物界面 → 热重载。
@@ -93,7 +90,7 @@ powershell -File tools\install.ps1
 2. **不要对 `Default__` 对象（CDO）调用函数**，也不要在世界未稳定时调用 `JHNeoUISubsystem` 的方法（如 `GetBattleModule`、`GetCurrentFightName`）。曾在主菜单 1 秒内崩溃。用 `live(o)` 过滤，世界相关逻辑先过 `stableWorld()`（切图后静默 5 秒，传送后 12 秒）。
 3. **不要 `ForEachUObject` 全量扫描。** 太重，也曾触发访问违例。用 `FindAllOf("类名")` 或 `StaticFindObject`。
 4. 写 Lua 文件**不要带 UTF-8 BOM**（UE4SS 报 `unexpected symbol near '<\239>'`）。PowerShell 用 `New-Object Text.UTF8Encoding $false`。
-5. 读 UI 几何不能走 UE4SS 的 Lua（`GetCachedGeometry` 在 Lua 里返回空表），所以由 DLL 直接调 `ProcessEvent`：`PE_RVA = 0x179A420`，启动时会在对象虚表里校验，失败则只关闭吸附功能。**游戏更新后要重新确认这个 RVA**（UE4SS.log 开头有 `ProcessEvent address`，减去模块基址即可）。
+5. 不恢复鼠标吸附、光标隐藏、模拟点击或 UI 几何扫描。游戏版本变化需重新验证原生交互/保存接口的签名；不允许猜偏移写游戏对象。
 6. UI 可见性要沿父链判断（`shownChain`），按钮自身 `IsVisible()` 为真并不代表在屏幕上（主菜单 1286 个按钮里只有 10 个真的显示）。
 7. `GetListItems()` 返回 Lua table，元素需要 `:get()` 解包；`TArray` 属性用 `:ForEach`。两者不要混用。
 8. **传送只调用 `ChangeSceneMap`**，它自己会开始加载；再调 `task:StartChangeMap()` 会加载两次并可能把角色放到地图外。到访点只记录角色在地面（`CharacterMovement` 非下坠、Walking/NavWalking）站稳 2 秒后的位置。
@@ -114,15 +111,13 @@ powershell -File tools\install.ps1
 
 - 交流用中文。
 - 用户在用电脑时，测试尽量在后台进行（不抢焦点、不注入手柄）；必须前台时先告诉用户。
-- **鼠标优先**：用过右摇杆后 A 是鼠标左键，原生 A 逻辑让位；只有按十字键或推左摇杆才恢复原生 A。
-- 战斗中右摇杆不能有鼠标效果，所有按键用游戏原生手柄逻辑。
+- 右摇杆不能模拟鼠标，A 不能模拟点击；传送面板仅用手柄或键盘操作。
 - 一次把需求做完再汇报，不要做一点停一点让用户测试；能自己验证的自己验证（读日志、测试实例、截图）。
-- 指针速度恒定，不随推杆幅度加速。
 
 ## 5. 已知问题和待办
 
-- DATA 目录和游戏路径写死在 `wsmod.cpp`（`DATA_DIR`）和 `main.lua`（`DIR`、`DLLPATH`），换机器要改；可以改成从 DLL 所在目录推导。
-- `ProcessEvent` RVA 按版本写死（见规则 5）。
+- DATA/DLL 路径已从安装位置推导，测试工具本机默认路径仍需按安装位置设置。
+- 交互/保存等原生接口仍绑定游戏 v1.24.32，签名不匹配时必须拒绝启用；固定保存不可用时不能静默降级。
 - 战斗判定依赖 `BP_FightSpectator_C` 作为 pawn 或战斗技能栏出现，特殊战斗（切磋、擂台、小游戏）未逐一验证。
 - 跨图传送用 `AsyncTaskChangeSceneMap.ChangeSceneMap` 进原版入口；`taskArrival` 只在目标世界检查地面、导航和可走出的路线，再定位到客栈、掌柜或入口。同图不重新加载。
 - 掉出地图后游戏会销毁角色（日志 `is outside the world bounds`），此时 `pc.Pawn` 为空，用 `ChangeSceneMap` 回到该图的 PlayerStart 可以恢复（2026-11-22 实际救援过一次）。

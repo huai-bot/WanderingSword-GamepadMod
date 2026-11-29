@@ -1,4 +1,4 @@
-param([string]$out = 'D:\TOOLS\AWSdata\WanderingSword\game_shot.png', [int]$cx = 0, [int]$cy = 0, [int]$cw = 0, [int]$ch = 0)
+param([string]$out = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\game_shot.png', [int]$cx = 0, [int]$cy = 0, [int]$cw = 0, [int]$ch = 0)
 Add-Type -AssemblyName System.Drawing
 if (-not ('WSCap.N' -as [type])) {
 Add-Type -Namespace WSCap -Name N -MemberDefinition @'

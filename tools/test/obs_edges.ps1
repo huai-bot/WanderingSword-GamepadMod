@@ -1,7 +1,7 @@
 # Measure the game's own navigation on the 观察 screen (injected left stick / d-pad / triggers), and log which
 # moves go through ChangeNaviFocus. Aborts if the real controller is touched.
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
-$DLL = 'D:\TOOLS\AWSdata\WanderingSword\tools\wspad\wspad5.dll'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
+$DLL = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\tools\wspad\wspad5.dll'
 $u = New-Object Text.UTF8Encoding $false
 $probe = Get-Content "$W\tools\probe_obsnav.lua" -Raw -Encoding UTF8
 function Lua([string]$src, [int]$waitMs = 3000) { Remove-Item "$W\cmd_out.txt" -ErrorAction SilentlyContinue; [IO.File]::WriteAllText("$W\cmd.lua", $src, $u); for ($i = 0; $i -lt [int]($waitMs / 50); $i++) { Start-Sleep -Milliseconds 50; if (Test-Path "$W\cmd_out.txt") { $r = Get-Content "$W\cmd_out.txt" -Raw -Encoding UTF8; if ($r -match '== done') { return (($r -replace "`r", "" -replace "== done", "").Trim() -replace "`n", " | ") } } }; return "(no reply)" }
@@ -43,7 +43,7 @@ O ("poll check: " + (Get-Content "$W\pad_out.txt" -Raw -ErrorAction SilentlyCont
 O ("hook: " + (Lua @'
 if _G.__obsHook then W("already") return end
 _G.__obsHook = true
-local log = [[D:\TOOLS\AWSdata\WanderingSword\navhook.log]]
+local log = [[D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\navhook.log]]
 RegisterHook("/Script/NeoUI.NeoUIUniversalModuleVMBase:ChangeNaviFocus", function(self, id, scen, str)
   local s, sc, who = "?", "?", "?"
   pcall(function() s = id:get():ToString() end); pcall(function() sc = tostring(scen:get()) end); pcall(function() who = self:get():GetClass():GetFName():ToString() end)

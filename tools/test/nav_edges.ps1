@@ -1,7 +1,7 @@
 # Measure the game's own navigation at every edge of the character screen (prime_skip_panels temporarily 0).
 # Aborts at once if the real controller is touched.
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
-$DLL = 'D:\TOOLS\AWSdata\WanderingSword\tools\wspad\wspad5.dll'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
+$DLL = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\tools\wspad\wspad5.dll'
 $u = New-Object Text.UTF8Encoding $false
 $e9 = [Text.Encoding]::GetEncoding(936)
 $probe = Get-Content "$W\tools\probe_nav3.lua" -Raw -Encoding UTF8

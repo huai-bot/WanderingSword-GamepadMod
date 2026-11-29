@@ -1,7 +1,7 @@
 param([string]$which = "1,2,3,4,5")
 # Quick-battle verification, all in the background (no focus, no injected input):
 # sparring fights, speed button pressed via the game's own handler, mod state read from the log + world settings.
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
 $g = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64'
 $log = "$g\ue4ss\UE4SS.log"
 $u = New-Object Text.UTF8Encoding $false

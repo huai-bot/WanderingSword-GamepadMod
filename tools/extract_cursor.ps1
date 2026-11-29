@@ -1,6 +1,6 @@
 param(
   [string]$Game = 'D:\GAME\Wandering Sword',
-  [string]$Data = 'D:\TOOLS\AWSdata\WanderingSword'
+  [string]$Data = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
 )
 # Extracts the game's own sword cursor (Slate/MouseCursor.png, 37x35) from the pak into $Data\cursor.png.
 # The pak stores it as a raw PNG near the end of the file; we scan for PNG headers with that size.

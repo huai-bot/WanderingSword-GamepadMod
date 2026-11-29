@@ -1,7 +1,7 @@
 # Background quick-battle series: sparring (切磋) with the selected teammate, auto battle on, TimeDilation held at
 # each value, real time from the battle UI appearing to the result screen. No foreground needed.
 param([string]$speeds = "2,8,20,50", [int]$maxTD = 100)
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
 $u = New-Object Text.UTF8Encoding $false
 function Lua([string]$src, [int]$waitMs = 5000) { Remove-Item "$W\cmd_out.txt" -ErrorAction SilentlyContinue; [IO.File]::WriteAllText("$W\cmd.lua", $src, $u); for ($i = 0; $i -lt [int]($waitMs / 50); $i++) { Start-Sleep -Milliseconds 50; if (Test-Path "$W\cmd_out.txt") { $r = Get-Content "$W\cmd_out.txt" -Raw -Encoding UTF8; if ($r -match '== done') { return (($r -replace "`r", "" -replace "== done", "").Trim()) } } }; return "(no reply)" }
 $head = 'local function live(o) if not o or not o:IsValid() then return false end local ok, n = pcall(function() return o:GetFName():ToString() end) return ok and not n:find("^Default__") end; '

@@ -11,7 +11,7 @@ call "%VCVARS%" >nul || exit /b 1
 if not exist "%ROOT%\build" mkdir "%ROOT%\build"
 pushd "%ROOT%\build"
 cl /nologo /LD /O2 /utf-8 /EHsc /W3 /std:c++17 "%ROOT%\src\native\wsmod.cpp" ^
-   /link /DEF:"%ROOT%\src\native\xinput1_3.def" user32.lib gdi32.lib winmm.lib ole32.lib windowscodecs.lib /OUT:xinput1_3.dll
+   /link /DEF:"%ROOT%\src\native\xinput1_3.def" user32.lib gdi32.lib winmm.lib ole32.lib /OUT:xinput1_3.dll
 set ERR=%ERRORLEVEL%
 popd
 if not "%ERR%"=="0" ( echo BUILD FAILED & exit /b %ERR% )

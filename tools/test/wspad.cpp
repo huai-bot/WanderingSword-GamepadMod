@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-#define DATA L"D:\\TOOLS\\AWSdata\\WanderingSword\\"
+#define DATA L"D:\\GAME\\Wandering Sword\\Wandering_Sword\\Binaries\\Win64\\ue4ss\\Mods\\GamepadTweaks\\Data\\"
 typedef DWORD (WINAPI *PFN_GetState)(DWORD, XINPUT_STATE*);
 
 static void Log(const char* fmt, ...) {

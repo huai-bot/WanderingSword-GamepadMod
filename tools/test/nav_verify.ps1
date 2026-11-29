@@ -1,6 +1,6 @@
 # Verify v4.10 character-screen navigation with injected input. Prints PASS/FAIL per step.
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
-$DLL = 'D:\TOOLS\AWSdata\WanderingSword\tools\wspad\wspad4.dll'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
+$DLL = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\tools\wspad\wspad4.dll'
 $SHOTS = "$W\nav_shots"; New-Item -ItemType Directory -Force $SHOTS | Out-Null; Remove-Item "$SHOTS\*.png" -ErrorAction SilentlyContinue
 $u = New-Object Text.UTF8Encoding $false
 $probe = Get-Content "$W\tools\probe_nav2.lua" -Raw -Encoding UTF8

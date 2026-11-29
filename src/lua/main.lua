@@ -1,10 +1,17 @@
-print("[GamepadTweaks] v4.39 loaded\n")
+print("[GamepadTweaks] v4.47 loaded\n")
 -- Everything runs from ONE game-thread loop (LoopInGameThreadWithDelay). Earlier versions queued a new
 -- ExecuteInGameThread callback from several LoopAsync timers; UE4SS 4.0 occasionally frees such a queued
 -- callback early ("Ref was not function") and the game crashes. A single registered loop avoids that.
 
-local DIR = [[D:\TOOLS\AWSdata\WanderingSword\]]
-local DLLPATH = [[D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\xinput1_3.dll]]
+-- Resolve both layers relative to this installed script, not a developer's machine.
+local source = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("\\", "/")
+local modDir = source:match("^(.*)/Scripts/main%.lua$")
+local win64 = modDir and modDir:match("^(.*)/ue4ss/Mods/GamepadTweaks$")
+if not win64 then
+  error("[GamepadTweaks] Cannot locate Win64 from script path: " .. source)
+end
+local DIR = modDir .. "/Data/"
+local DLLPATH = win64 .. "/xinput1_3.dll"
 local RUNTIME = { owner = false, events = 0 }
 local function now() return os.clock() end
 local function writeFile(n, s) local f = io.open(DIR .. n, "w"); if not f then return false end; local ok = f:write(s); return f:close() and ok ~= nil end
@@ -129,14 +136,9 @@ local function iniNumber(key, def)
   local v = config.get(key); return tonumber(v and v:match("^(%d+)")) or def
 end
 
--- ---------------------------------------------------------------- 1) hide the game's own cursor
+-- ---------------------------------------------------------------- 1) battle state flags
 local inBattle = false
 local inFight = false     -- a real fight only (inBattle is also true on the overworld travel map)
-local function taskCursor()
-  if inBattle then return end            -- in battle the game manages its own cursor
-  local pc = stableWorld(); if pc and pc.bShowMouseCursor then pc.bShowMouseCursor = false end
-end
-
 -- ---------------------------------------------------------------- 1b) Start -> character screen, gamepad mode kept
 -- The proxy used to open AND close the character screen by tapping keyboard B. Any keyboard event switches the
 -- game to keyboard/mouse mode (log: "键鼠模式 : --- show cursor"), which hides the gamepad focus frame until the
@@ -485,13 +487,8 @@ local function taskCmd()
   W("== done"); out:close()
 end
 
--- ---------------------------------------------------------------- 6) UI targets for pointer magnetism / A-click
-local nativeScan = package.loadlib(DLLPATH, "wsmod_scan")
-local nativeCommit = package.loadlib(DLLPATH, "wsmod_commit")
-local geomFn = StaticFindObject("/Script/UMG.Widget:GetCachedGeometry")
+-- ---------------------------------------------------------------- 6) shared widget visibility
 local uwClass = StaticFindObject("/Script/UMG.UserWidget")
-local scanReady = nativeScan and nativeCommit and geomFn and geomFn:IsValid() and uwClass and uwClass:IsValid()
-print("[GamepadTweaks] ui scan " .. (scanReady and "ready" or "unavailable") .. "\n")
 shownChain = function(w, memo, depth)
   if depth > 40 then return false end
   local key = w:GetAddress()
@@ -511,50 +508,102 @@ shownChain = function(w, memo, depth)
   memo[key] = res
   return res
 end
-local function taskScan()
-  if not scanReady or now() < pauseUntil then return end
-  local flag = readFirst("ptr.flag"); if not flag or flag:sub(1, 1) ~= "1" then return end
-  -- phase 1: every button address -> native geometry check (drops never-drawn widgets cheaply)
-  local byAddr, lines = {}, { string.format("%X", geomFn:GetAddress()) }
-  for _, b in ipairs(FindAllOf("Button") or {}) do
-    if b:IsValid() then local a = string.format("%X", b:GetAddress()); byAddr[a] = b; lines[#lines + 1] = a end
-  end
-  local f = io.open(DIR .. "scan_in.txt", "w"); if not f then return end
-  f:write(table.concat(lines, "\n")); f:close()
-  nativeScan()
-  -- phase 2: full parent-chain visibility only for the few that have an on-screen geometry
-  local mid = readFirst("scan_mid.txt") or ""
-  local memo, ok = {}, {}
-  for a in mid:gmatch("%x+") do
-    local b = byAddr[a]
-    if b and b:IsValid() then local good, shown = pcall(shownChain, b, memo, 0); if good and shown then ok[#ok + 1] = a end end
-  end
-  local o = io.open(DIR .. "scan_ok.txt", "w"); if not o then return end
-  o:write(table.concat(ok, "\n")); o:close()
-  nativeCommit()
-end
 -- ---------------------------------------------------------------- 7) larger interaction range
--- the hero's overlap sphere "Sphere" (BP_SceneHero, asset default radius 35)
+-- Keep native USphere (35, FaceSphere) and Sphere (32, WorldDynamic) untouched so door triggers and
+-- traps keep native range. Attach a detached SphereComponent for radius > 35 and filter overlaps in C++.
+local eachArr -- assigned before the scheduler starts; also used to collect every matching sprite
+local INTERACT = {
+  pawn = nil, sphere = nil, radius = nil, warned = false,
+  nativeSet = package.loadlib(DLLPATH, "wsmod_interact_sphere"),
+}
+local function interactCall(cmd)
+  if not INTERACT.nativeSet or not writeFile("interact_sphere.txt", cmd) then return false, 0 end
+  os.remove(DIR .. "interact_filter.txt")
+  RUNTIME.call(INTERACT.nativeSet)
+  local s = readFirst("interact_filter.txt") or ""
+  local ok, addr = s:match("^(%d)|(%x+)")
+  return ok == "1", (addr and tonumber(addr, 16)) or 0
+end
+function INTERACT.clear()
+  if INTERACT.pawn or INTERACT.sphere then
+    interactCall("0|0")
+    INTERACT.pawn, INTERACT.sphere, INTERACT.radius = nil, nil, nil
+  end
+end
 local function taskInteract()
-  local pc, pawn, lv, full = stableWorld(); if not pawn or not full:find("BP_SceneHero") then return end
+  local _, pawn, world = RUNTIME.player(); if not pawn then return end
+  local full = pawn:GetFullName()
+  if not full:find("BP_SceneHero", 1, true) then INTERACT.clear(); return end
+  local lv = world:GetFName():ToString()
+  if arrival and lv ~= arrival.lv then return end
+  local orig = pawn.SphereComponent
+  if not live(orig) or orig:GetFName():ToString() ~= "USphere" then return end
+  if math.abs(orig.SphereRadius - 35) > 0.5 then orig:SetSphereRadius(35, true) end
   local target = iniNumber("range", 90)
   if target < 20 then target = 20 end; if target > 400 then target = 400 end
-  local pa = pawn:GetAddress()
-  for _, c in ipairs(FindAllOf("SphereComponent") or {}) do
-    if c:IsValid() and c:GetFName():ToString() == "Sphere" then
-      local o = c:GetOuter()
-      if o and o:IsValid() and o:GetAddress() == pa then
-        local r = c.SphereRadius
-        if math.abs(r - target) > 0.5 then
-          c:SetSphereRadius(target, true)
-          print(string.format("[GamepadTweaks] interact radius %.0f -> %.0f (%s)\n", r, target, lv))
-        end
-      end
+  if target <= 35 then
+    if live(INTERACT.sphere) then
+      INTERACT.sphere:SetGenerateOverlapEvents(false)
+      INTERACT.sphere:SetCollisionEnabled(0)
     end
+    INTERACT.clear()
+    return
+  end
+  local pa = pawn:GetAddress()
+  if INTERACT.pawn ~= pa or not live(INTERACT.sphere) then
+    INTERACT.pawn, INTERACT.sphere, INTERACT.radius = pa, nil, nil
+    local cls = StaticFindObject("/Script/Engine.SphereComponent")
+    if not cls or not cls:IsValid() then return end
+    local ok, known = interactCall(string.format("query|%x", pa))
+    if not ok then
+      if not INTERACT.warned then INTERACT.warned = true; print("[GamepadTweaks] interact filter unavailable; keeping native radius 35\n") end
+      return
+    end
+    local found = nil
+    if known ~= 0 then
+      eachArr(pawn:K2_GetComponentsByClass(cls), function(_, c)
+        if live(c) and c:GetAddress() == known then found = c end
+      end)
+    end
+    if not live(found) then
+      local xform = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+      local c = pawn:AddComponentByClass(cls, true, xform, true)
+      if not live(c) then return end
+      c:K2_AttachToComponent(orig, FName("None"), 2, 2, 2, false)
+      pcall(function() c.bCanEverAffectNavigation = false end)
+      c:SetHiddenInGame(true, false)
+      c:SetCollisionObjectType(14)
+      c:SetCollisionResponseToAllChannels(0)
+      c:SetCollisionResponseToChannel(1, 1)
+      c:SetCollisionResponseToChannel(2, 1)
+      c:SetCollisionResponseToChannel(15, 1)
+      c:SetCollisionEnabled(1)
+      c:SetGenerateOverlapEvents(false)
+      c:SetSphereRadius(target, false)
+      pawn:FinishAddComponent(c, true, xform)
+      local regOk, regAddr = interactCall(string.format("%x|%x", c:GetAddress(), pa))
+      if not regOk or regAddr ~= c:GetAddress() then
+        c:SetCollisionEnabled(0)
+        if not INTERACT.warned then INTERACT.warned = true; print("[GamepadTweaks] interact filter rejected sphere; keeping native radius 35\n") end
+        return
+      end
+      found = c
+    end
+    found:SetCollisionEnabled(1)
+    found:SetGenerateOverlapEvents(true)
+    found:SetSphereRadius(target, true)
+    INTERACT.sphere, INTERACT.radius = found, target
+    print(string.format("[GamepadTweaks] interact radius 35 -> %.0f (detached, %s)\n", target, lv))
+    return
+  end
+  local r = INTERACT.sphere.SphereRadius
+  if math.abs(r - target) > 0.5 then
+    INTERACT.sphere:SetSphereRadius(target, true)
+    INTERACT.radius = target
+    print(string.format("[GamepadTweaks] interact radius %.0f -> %.0f (%s)\n", r, target, lv))
   end
 end
 
-local eachArr -- assigned before the scheduler starts; also used to collect every matching sprite
 -- ---------------------------------------------------------------- 7b) walking appearance, without changing fast-run state/speed/mount buffs
 local WALK = { on = false, pawn = nil, originals = {}, findAt = 0, cfgAt = 0, cfg = false,
   rebuildAt = 0, followerCount = nil, bridge = package.loadlib(DLLPATH, "wsmod_walk_rebuild"), warned = false }
@@ -891,26 +940,48 @@ end
 -- Keep the game's AutoSave path: its SaveSlot implementation still decides whether saving is allowed.
 -- If the interval expires in battle, a dialog, a menu or a loading screen, retry when the field is safe.
 local AUTOSAVE_INTERVAL = 120
-local AUTOSAVE = { nextAt = nil }
+local AUTOSAVE = { nextAt = nil, fixed = package.loadlib(DLLPATH,"wsmod_save_fixed") }
 local function taskAutoSave()
   local pc, pawn, lv, full = stableWorld(); if not pc then return end
   if not (full:find("BP_SceneHero", 1, true) or full:find("BP_WorldHero", 1, true)) then return end
   local t = os.time()          -- wall clock: battle speed and paused game time cannot shorten the interval
   if not AUTOSAVE.nextAt then AUTOSAVE.nextAt = t + AUTOSAVE_INTERVAL end
+  local manager = AUTOSAVE.manager
+  local instance = RUNTIME.viewport.GameInstance
+  if not live(manager) or not live(manager:GetOuter()) or manager:GetOuter():GetAddress() ~= instance:GetAddress() then
+    manager = nil
+    for _, candidate in ipairs(FindAllOf("SaveManager") or {}) do
+      local owner = live(candidate) and candidate:GetOuter()
+      if live(owner) and owner:GetAddress() == instance:GetAddress() then manager = candidate; break end
+    end
+    AUTOSAVE.manager, AUTOSAVE.slot, AUTOSAVE.still = manager, nil, nil
+  end
+  if not manager then return end
+  local index = manager.AutoSaveIndex
+  if AUTOSAVE.slot ~= nil and index ~= AUTOSAVE.slot then AUTOSAVE.nextAt = t + AUTOSAVE_INTERVAL end
+  AUTOSAVE.slot = index
   if t < AUTOSAVE.nextAt then return end
   if inFight or not onGround(pawn) or primeShown() or fieldMenu() then return end
   if widgetShown("BPMV_BattleSpell_C") or not widgetShown("BPVE_HUD_NaviBtn_C") then return end
   local ui = getUI(); if not ui or ui:ShouldDisableInput() then return end
   local dialog = ui:GetDialogView()
   if dialog and dialog:IsValid() and dialog:IsVisible() then return end
-  for _, sm in ipairs(FindAllOf("SaveManager") or {}) do
-    if live(sm) then
-      sm:AutoSave()
-      AUTOSAVE.nextAt = t + AUTOSAVE_INTERVAL
-      print("[GamepadTweaks] autosave: requested (120 s interval)\n")
-      return
-    end
+  local pos, previous = pawn:K2_GetActorLocation(), AUTOSAVE.still
+  AUTOSAVE.still = {level=lv, x=pos.X, y=pos.Y, z=pos.Z, at=t}
+  if t < AUTOSAVE.nextAt + 10 then
+    if not previous or previous.level ~= lv or t-previous.at > 2 or (pos.X-previous.x)^2+(pos.Y-previous.y)^2+(pos.Z-previous.z)^2 > 4 then return end
   end
+  AUTOSAVE.still = nil
+  local result
+  if AUTOSAVE.fixed then RUNTIME.call(function() result = AUTOSAVE.fixed("retry", "busy", "requested") end) end
+  if result == "busy" then return end
+  if result ~= "requested" then
+    AUTOSAVE.slot, AUTOSAVE.nextAt = manager.AutoSaveIndex, t + 15
+    print("[GamepadTweaks] autosave: fixed-save unavailable or write failed; retry in 15 s\n")
+    return
+  end
+  AUTOSAVE.nextAt = t + AUTOSAVE_INTERVAL
+  print("[GamepadTweaks] autosave: requested (120 s interval)\n")
 end
 
 -- ---------------------------------------------------------------- 9) character-screen backpack
@@ -2086,12 +2157,13 @@ end
 -- Reads only widget visibility and simple values; no struct/slot reads (those crashed UE4SS, 2026-11-23 12:20).
 local taskSpeed, spdRecover
 do
-local function now() return RUNTIME.clock end -- monotonic milliseconds from the native owner receipt
+local function now() return RUNTIME.clock end
 local SPD_Q = 3
 local SPD = { view = nil, ws = nil, findAt = 0, active = false, on = nil, level = 1, mem = 1, written = nil,
-  overwrites = 0, exports = nil, quick = true, qspeed = 50, qtimeout = 10, qStart = nil, qClock = nil, autoByUs = false, mask = true,
+  exports = nil, quick = true, qspeed = 50, qtimeout = 10, qStart = nil, qClock = nil, autoByUs = false, mask = true,
   mute = true, correcting = false, presses = 0, padPresses = 0, hooks = {}, hookAt = 0, over = false, resAt = 0,
-  fightKey = nil, pressFight = nil, pc = nil, recovered = false, fast = false }
+  fightKey = nil, pressFight = nil, pc = nil, recovered = false, fast = false, flight = false, flightUntil = 0, nativeUntil = 0, scanAt = 0 }
+local spdRestore
 do                                                                     -- level kept across mod / game restarts
   local m = tonumber((readFirst("speed_level.txt") or ""):match("%d") or "")
   if m and m >= 1 and m <= 3 then SPD.mem = m end
@@ -2138,7 +2210,7 @@ local function spdFightPawn()
   local controller, pawn, world, instance, level = RUNTIME.player()
   if controller then
     local key = pawn:GetFullName()
-    return key:find("BP_FightSpectator", 1, true) ~= nil, key, controller, instance, level, pawn
+    return key:find("BP_FightSpectator", 1, true) ~= nil, key, controller, instance, level, pawn, world
   end
   return false, nil, nil, instance, level
 end
@@ -2177,24 +2249,10 @@ end
 local function spdQueuePress(v)
   if not runtimePoll() or not live(v) then return end
   local fight, key, controller, instance = spdFightPawn()
-  if not fight or (SPD.over and key == SPD.fightKey) or not spdAttached(v, controller, instance) then return end
+  if not fight or ((SPD.over or SPD.recovered) and key == SPD.fightKey) or not spdAttached(v, controller, instance) then return end
   local a = v:GetAddress()
   if SPD.pressView ~= a or SPD.pressFight ~= key then SPD.pressView, SPD.pressFight, SPD.presses = a, key, 0 end
   SPD.presses = SPD.presses + 1
-end
-local function spdPresentation(self, animation, startTime, loops, playMode, rate)
-  if not SPD.fast or loops:get() ~= 1 then return end
-  local clip = animation:get(); if not live(clip) then return end
-  local name = clip:GetFName():ToString():gsub("_INST$", "")
-  local class = name == "ShowUltraSkill" and "BPMV_JHBattleModule_C"
-    or (name == "ShowUltraSkill_CN" or name == "ShowUltraSkill_EN") and "BPMV_BattleSpell_C"
-  if not class then return end
-  local widget = self:get()
-  local fight, key, controller, instance = spdFightPawn()
-  if not fight or key ~= SPD.fightKey or not live(widget) or widget:GetClass():GetFName():ToString() ~= class
-    or not spdAttached(widget, controller, instance) then return end
-  local speed = tonumber(rate:get())
-  if speed and speed > 0 and speed < 16 then rate:set(math.min(16, speed * 16)) end
 end
 local function spdBattleActor(actor, level)
   if not live(actor) or actor:HasAnyInternalFlags(EInternalObjectFlags.PendingKill) or actor:IsActorBeingDestroyed() then return false end
@@ -2203,8 +2261,15 @@ local function spdBattleActor(actor, level)
   local world, current = actor:GetWorld(), level:GetOuter()
   return live(world) and live(current) and world:GetAddress() == current:GetAddress()
 end
+local function spdAdvanced()
+  SPD.progress = now()
+  if SPD.waitProgress then
+    SPD.waitProgress = false
+    print("[GamepadTweaks] speed: combat advanced, quick battle available again\n")
+  end
+end
 local function spdProgress(self, actorParam, turnStart)
-  if not SPD.fast and not (turnStart and SPD.over) then return end
+  if not SPD.fast and not SPD.waitProgress and not (turnStart and SPD.over) then return end
   local fight, key, controller, instance, level, pawn = spdFightPawn()
   if not fight or key ~= SPD.fightKey or level:GetAddress() ~= SPD.levelAddr then return end
   local manager = self:get()
@@ -2212,52 +2277,184 @@ local function spdProgress(self, actorParam, turnStart)
   if live(spectator) then
     if spectator:GetAddress() ~= pawn:GetAddress() then return end
   elseif not actorParam or not spdBattleActor(actorParam:get(), level) then return end
-  if SPD.over then SPD.newTurn = true else SPD.progress = now() end
+  if SPD.over then SPD.newTurn = true; return end
+  spdAdvanced()
 end
-local function spdCurrentAbility(ability)
-  if not SPD.fast or not live(SPD.abilityClass) or not live(ability) or not ability:IsA(SPD.abilityClass) then return end
+local function spdCurrentLevel()
+  if not SPD.fightKey or SPD.over or SPD.recovered then return end
   local fight, key, controller, instance, level = spdFightPawn()
-  if not fight or key ~= SPD.fightKey or level:GetAddress() ~= SPD.levelAddr then return end
-  local actor = ability:GetOwningFightCharacter()
-  if spdBattleActor(actor, level) then return actor end
+  if fight and key == SPD.fightKey and level:GetAddress() == SPD.levelAddr and controller:GetAddress() == SPD.pcAddr then return level end
 end
 local function spdAction(self)
-  if SPD.fast and spdCurrentAbility(self:get()) then SPD.progress = now() end
+  if not SPD.fast and not SPD.waitProgress then return end
+  local level = spdCurrentLevel()
+  local outer = level and self:get()
+  local address = live(outer) and outer:GetAddress()
+  for depth = 1, 8 do
+    if not live(outer) or outer:HasAnyInternalFlags(EInternalObjectFlags.PendingKill) then return end
+    if outer:GetAddress() == SPD.levelAddr then SPD.launch[address] = nil; spdAdvanced(); return end
+    outer = outer:GetOuter()
+  end
 end
-local function spdSkillDelay(self, context, duration, latentInfo)
+local function spdYieldTime(sample)
   if not SPD.fast then return end
-  local seconds = duration:get()
-  if seconds <= 0.01 then return end
-  local ability = context:get()
-  if not spdCurrentAbility(ability) then return end
-  local latent = latentInfo:get()
-  if latent.UUID ~= -1255582134 and latent.UUID ~= 819583215 then return end
-  if latent.ExecutionFunction:ToString() == "ExecuteUbergraph_GA_Base" and live(latent.CallbackTarget)
-    and latent.CallbackTarget:GetAddress() == ability:GetAddress() then duration:set(0.01) end
+  local level = spdCurrentLevel()
+  if not level then return end
+  spdRestore(level)
+  if sample then SPD.nativeUntil = now() + 0.06 end
 end
-local function spdSkillTime(self, context, scale)
-  if not SPD.fast or not SPD.written then return end
-  local requested = scale:get()
-  if requested > 0 and requested <= 2 and requested < SPD.written and spdCurrentAbility(context:get()) then scale:set(SPD.written) end
+local function spdShot(level)
+  if not SPD.writtenFlight or (SPD.written and SPD.written > SPD.flightRate) then spdRestore(level) end
+  if not SPD.flight then SPD.flightWindows = SPD.flightWindows + 1 end
+  SPD.flight, SPD.scanAt = true, now() + 0.02
+  spdAdvanced()
 end
-local function spdFreezeStart(self, context, paused)
+local projectileBases = {
+  GA_Bullet_And_Back_Base_C=true, GA_Bullet_Base_C=true, GA_FollowBullet_Base_C=true, GA_FollowBullet_SS_Base_C=true,
+  GA_Missile_Base_C=true, GA_Multipe_Bullet_Base_C=true, GA_PingPang_Base_C=true, GA_WuDiZhan_Base_C=true
+}
+local function spdAssistKind(ability)
+  if not ability or not ability:IsValid() then return end
+  local name = ability:GetFName():ToString():gsub("^Default__", "")
+  return name:match("^GA_[^_]+_([NQ])_")
+end
+local function spdAutoSide(pawn, level)
+  if not live(SPD.fightClass) then return false end
+  if SPD.allyTeam == nil and now() >= (SPD.teamProbe or 0) then
+    SPD.teamProbe = now() + 0.5
+    local actors = {}; SPD.statics:GetAllActorsOfClass(pawn, SPD.fightClass, actors)
+    for _, actor in ipairs(actors) do
+      if type(actor) == "userdata" and not actor.IsValid and actor.get then actor = actor:get() end
+      if spdBattleActor(actor, level) and actor.NPCId == 0 then SPD.allyTeam = tonumber(actor.TeamId.TeamId); break end
+    end
+  end
+  if SPD.allyTeam == nil or tonumber(pawn.TeamId.TeamId) ~= SPD.allyTeam then return false end
+  if pawn.NPCId == 0 then return true end
+  if not live(SPD.party) then
+    for _, candidate in ipairs(FindAllOf("TeamManager") or {}) do
+      local owner = live(candidate) and candidate:GetOuter()
+      if live(owner) and owner:GetAddress() == SPD.instance:GetAddress() then SPD.party = candidate; break end
+    end
+  end
+  return live(SPD.party) and SPD.party:IsInFightTeam(pawn.NPCId)
+end
+local function spdSelectSupport(self)
+  if not SPD.active or SPD.over or SPD.recovered or not SPD.assist then return end
+  local level = spdCurrentLevel()
+  if not level or not live(SPD.view) or not SPD.view:BtnAutoBattleFlagIsAuto() then return end
+  local controller = self:get(); local pawn = controller:GetOwnerFightNPC()
+  if not spdBattleActor(pawn, level) or not spdAutoSide(pawn, level) then return end
+  local address = pawn:GetAddress(); local state = SPD.assist[address]
+  if not state then state={attacks=0}; SPD.assist[address]=state end
+  if state.attacks < 1 or SPD.partyAttacks < (SPD.fast and 6 or 4) then return end
+  local asc, info = controller:GetAbilitySystemComponent(), pawn.TeamInfo
+  if not live(asc) or not live(info) or not controller:SelectAbilityIsValid() then return end
+  local selected = controller.SelectedAbilityHandle.Handle
+  local checked = {}
+  info.SkillSpecs:ForEach(function(_, value)
+    local entry=value:get()
+    if entry.Checked and entry.Order >= 0 then checked[entry.ID]=entry.Order end
+  end)
+  local best, score, original, originalKind
+  asc.ActivatableAbilities.Items:ForEach(function(_, value)
+    local spec=value:get(); local ability=spec.Ability
+    if not ability or not ability:IsValid() then return end
+    local kind=spdAssistKind(ability)
+    if spec.Handle.Handle == selected then original,originalKind=spec.Handle,kind end
+    local order=checked[ability.SkillId]
+    if not kind or not order or spec.PendingRemove or spec.ActiveCount ~= 0 then return end
+    local rank=order + (kind==SPD.prefer and 0 or 100)
+    if (not score or rank<score) and asc:CheckAbilityCanUse(spec.Handle) then best,score=spec.Handle,rank end
+  end)
+  if original and not originalKind and best then
+    controller:SetSelectAbility(best)
+    if not controller:SelectAbilityIsValid() then controller:SetSelectAbility(original) end
+  end
+end
+local function spdSupportUsed(ability)
+  if not SPD.assist or not SPD.active or SPD.over or SPD.recovered or not live(SPD.view) or not SPD.view:BtnAutoBattleFlagIsAuto() then return end
+  local pawn = ability:GetOwningFightCharacter()
+  local state = live(pawn) and SPD.assist[pawn:GetAddress()]
+  if not state or not spdCurrentLevel() then return end
+  local kind=spdAssistKind(ability)
+  if kind then
+    state.attacks, SPD.partyAttacks, SPD.prefer = 0, 0, kind=="N" and "Q" or "N"
+    SPD.used[kind]=SPD.used[kind]+1
+  elseif ability:GetFName():ToString():find("^GA_[^_]+_[JDZGA]_") then
+    state.attacks, SPD.partyAttacks = state.attacks+1, SPD.partyAttacks+1
+  end
+end
+local function spdCommit(self)
+  local ability = self:get()
+  if live(ability) then pcall(spdSupportUsed, ability) end
   if not SPD.fast then return end
-  SPD.freeze = nil
-  if not paused:get() then return end
-  local ability = context:get()
-  local actor = spdCurrentAbility(ability)
-  if not actor then return end
-  local seconds = tonumber(ability["定屏总耗时"])
-  if seconds and seconds > 0.03 then SPD.freeze = {actor = actor:GetAddress(), seconds = seconds} end
+  local level = spdCurrentLevel()
+  if not level then return end
+  if not live(ability) then return end
+  local class, outer = ability:GetClass(), ability
+  for depth = 1, 8 do
+    if not live(outer) then return end
+    if outer:GetAddress() == SPD.levelAddr then break end
+    if depth == 8 then return end
+    outer = outer:GetOuter()
+  end
+  for depth = 1, 12 do
+    if not live(class) then return end
+    local name = class:GetFName():ToString()
+    if projectileBases[name] then
+      spdRestore(level)
+      SPD.launch[ability:GetAddress()] = now() + 1.0
+      spdAdvanced(); return
+    end
+    if name == "GA_Base_C" or name == "JHGameplayAbility" then return end
+    class = class:GetSuperStruct()
+  end
 end
-local function spdFreezeDelay(self, callback, duration)
-  local freeze = SPD.freeze
-  if not freeze then return end
-  SPD.freeze = nil
-  if not SPD.fast or duration:get() ~= freeze.seconds then return end
-  local component = self:get()
-  local owner = live(component) and component:GetOwner()
-  if live(owner) and owner:GetAddress() == freeze.actor then duration:set(0.03) end
+local function spdCinematic(self, enabled)
+  if not SPD.fast or SPD.waitProgress or not spdCurrentLevel() then return end
+  local outer = self:get()
+  for depth = 1, 8 do
+    if not live(outer) or outer:HasAnyInternalFlags(EInternalObjectFlags.PendingKill) then return end
+    if outer:GetAddress() == SPD.levelAddr then enabled:set(false); return end
+    outer = outer:GetOuter()
+  end
+end
+local function spdAboutToSpawn(self, context, classParam)
+  if not SPD.fast or not live(SPD.projectileClass) then return end
+  local class = classParam:get()
+  if not live(class) or not class:IsChildOf(SPD.projectileClass) then return end
+  local level = spdCurrentLevel()
+  if not level then return end
+  local ability = context:get()
+  if live(ability) then SPD.launch[ability:GetAddress()] = nil end
+  if not SPD.writtenFlight or (SPD.written and SPD.written > SPD.flightRate) then spdRestore(level) end
+  SPD.flightUntil = now() + 0.025
+end
+local function spdSpawned(self, actorParam)
+  if not SPD.fast or not live(SPD.projectileClass) then return end
+  local actor = actorParam:get()
+  if not live(actor) or not actor:IsA(SPD.projectileClass) then return end
+  local level = spdCurrentLevel()
+  if level and spdBattleActor(actor, level) then spdShot(level) end
+end
+local function spdInFlight(pawn, level)
+  if now() >= SPD.scanAt then
+    local actors = {}
+    SPD.statics:GetAllActorsOfClass(pawn, SPD.projectileClass, actors)
+    local found = false
+    for _, actor in ipairs(actors) do
+      if type(actor) == "userdata" and not actor.IsValid and actor.get then actor = actor:get() end
+      if spdBattleActor(actor, level) then found = true; break end
+    end
+    if found and not SPD.flight then spdShot(level) end
+    if not found and SPD.flight then SPD.flightUntil = now() + 0.025; spdAdvanced() end
+    SPD.flight, SPD.scanAt = found, now() + (found and 0.02 or 0.25)
+  end
+  for address, deadline in pairs(SPD.launch) do
+    if now() < deadline then return true end
+    SPD.launch[address] = nil
+  end
+  return SPD.flight or now() < SPD.flightUntil
 end
 local localData = os.getenv("LOCALAPPDATA")
 local battleLog = localData and (localData .. [[\Wandering_Sword\Saved\Logs\Wandering_Sword.log]])
@@ -2278,25 +2475,39 @@ local function spdReadActions(start)
   data = (offset == previous and SPD.logTail or "") .. data
   local lines, tail = data:match("^(.*\n)([^\n]*)$")
   SPD.logTail = (tail or data):sub(-512)
-  if lines and lines:find("LogTemp: 当前选中的技能 NPCId:%s*%d+,%s*SkillId:%s*%d+,%s*SkillName%s*:%s*Default__GA_[%w_]+") then SPD.progress = now() end
+  if lines and lines:find("LogTemp: 当前选中的技能 NPCId:%s*%d+,%s*SkillId:%s*%d+,%s*SkillName%s*:%s*Default__GA_[%w_]+") then spdAdvanced() end
 end
 local function spdHook(path, callback)
-  if SPD.hooks[path] then return end
-  local fn = StaticFindObject(path)
-  if fn and fn:IsValid() then SPD.hooks[path] = pcall(RegisterHook, path, function(...) pcall(callback, ...) end) end
+  if not SPD.hooks[path] then
+    local fn = StaticFindObject(path)
+    if fn and fn:IsValid() then SPD.hooks[path] = pcall(RegisterHook, path, function(...) pcall(callback, ...) end) end
+  end
+  return SPD.hooks[path]
 end
 local function spdInstallHooks()
   if now() < SPD.hookAt then return end
   SPD.hookAt = now() + 2
-  spdHook("/Script/UMG.UserWidget:PlayAnimation", spdPresentation)
-  if not live(SPD.abilityClass) then SPD.abilityClass = StaticFindObject("/Script/JH.JHGameplayAbility") end
+  if not live(SPD.projectileClass) then SPD.projectileClass = StaticFindObject("/Script/JH.AbilityProjectile") end
+  if not live(SPD.fightClass) then SPD.fightClass = StaticFindObject("/Script/JH.FightNPC") end
+  if not SPD.statics or not SPD.statics:IsValid() then SPD.statics = StaticFindObject("/Script/Engine.Default__GameplayStatics") end
+  if not SPD.selectHook then
+    SPD.selectHook=pcall(RegisterHook,"/Script/JH.JHAIController:SelectAbility",function() end,function(self) pcall(spdSelectSupport,self) end)
+  end
   spdHook("/Script/JH.FightManager:HandlePawnTurnStart", function(self, actor) spdProgress(self, actor, true) end)
   spdHook("/Script/JH.FightManager:HandlePawnBeAttack", function(self, actor) spdProgress(self, actor, false) end)
   spdHook("/Script/JH.JHGameplayAbility:EndTurnForAbility", spdAction)
-  spdHook("/Script/Engine.KismetSystemLibrary:Delay", spdSkillDelay)
-  spdHook("/Script/Engine.GameplayStatics:SetGlobalTimeDilation", spdSkillTime)
-  spdHook("/Script/Engine.GameplayStatics:SetGamePaused", spdFreezeStart)
-  spdHook("/Script/JH.JHAbilitySystemComponent:AddDelayCallback", spdFreezeDelay)
+  spdHook("/Script/GameplayAbilities.GameplayAbility:K2_CommitAbility", spdCommit)
+  spdHook("/Game/JH/Core/Skills/GA_Base.GA_Base_C:检查是否可放大招", spdCinematic)
+  spdHook("/Script/Engine.GameplayStatics:BeginDeferredActorSpawnFromClass", spdAboutToSpawn)
+  local spawn = spdHook("/Script/Engine.GameplayStatics:FinishSpawningActor", spdSpawned)
+  if not SPD.beginPlay and RegisterBeginPlayPreHook then
+    SPD.beginPlay = pcall(RegisterBeginPlayPreHook, function(context)
+      if RUNTIME.owner and RUNTIME.playing and not RUNTIME.loading and SPD.fast then pcall(spdSpawned, nil, context) end
+    end)
+  end
+  local scale = spdHook("/Script/Engine.GameplayStatics:SetGlobalTimeDilation", function(self, context, value) spdYieldTime(value:get() < 1) end)
+  local pause = spdHook("/Script/Engine.GameplayStatics:SetGamePaused", function() spdYieldTime(true) end)
+  SPD.timingReady = (spawn or SPD.beginPlay) and scale and pause and live(SPD.projectileClass) and SPD.statics and SPD.statics:IsValid()
   for n = 1, 2 do
     if not SPD.hooks[n] then
       local path = "/Script/JH.JHNeoUIBattleModuleView:HandleBtn_SpeedUp_" .. n
@@ -2359,73 +2570,121 @@ local function spdAuto(v, on)
   return ok and isAuto == false
 end
 local function spdName(l) return l == SPD_Q and "速战" or ("x" .. l) end
+local function spdRender(on, pawn)
+  local saved = SPD.render
+  if on and saved or not on and not saved then return end
+  if on then
+    local engine = FindFirstOf("GameEngine")
+    local api = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    if not live(engine) or not api or not api:IsValid() or not live(pawn) then return end
+    saved = {engine=engine, api=api, viewport=engine.GameViewport, smooth=engine.bSmoothFrameRate,
+      sync=api:GetConsoleVariableIntValue("r.VSync"), fps=api:GetConsoleVariableFloatValue("t.MaxFPS")}
+    SPD.render = saved
+    saved.rendered = SPD.statics:GetEnableWorldRendering(pawn)
+    if saved.rendered then SPD.statics:SetEnableWorldRendering(pawn,false) end
+    if saved.smooth then engine.bSmoothFrameRate = false end
+    if saved.sync ~= 0 then api:ExecuteConsoleCommand(engine,"r.VSync 0",nil) end
+    if saved.fps ~= 480 then api:ExecuteConsoleCommand(engine,"t.MaxFPS 480",nil) end
+  else
+    SPD.render = nil
+    if live(saved.engine) then
+      if saved.smooth and not saved.engine.bSmoothFrameRate then saved.engine.bSmoothFrameRate = true end
+      if saved.sync ~= 0 and saved.api:GetConsoleVariableIntValue("r.VSync") == 0 then saved.api:ExecuteConsoleCommand(saved.engine,"r.VSync "..saved.sync,nil) end
+      if saved.fps ~= 480 and saved.api:GetConsoleVariableFloatValue("t.MaxFPS") == 480 then saved.api:ExecuteConsoleCommand(saved.engine,"t.MaxFPS "..saved.fps,nil) end
+    end
+    if saved.rendered and live(saved.viewport) and live(saved.viewport.World) and not SPD.statics:GetEnableWorldRendering(saved.viewport.World) then SPD.statics:SetEnableWorldRendering(saved.viewport.World,true) end
+  end
+end
 local function spdReleaseLimit(settings)
   local limit = SPD.limit
-  SPD.limit, SPD.limitChanged = nil, false
+  SPD.limit = nil
   if limit and settings and limit.address == settings:GetAddress() and settings.MaxGlobalTimeDilation == limit.applied then
     settings.MaxGlobalTimeDilation = limit.before
   end
 end
 local function spdQuickRate(settings)
-  local ceiling, limit = settings.MaxGlobalTimeDilation, SPD.limit
-  if limit and (settings:GetAddress() ~= limit.address or ceiling ~= limit.applied) then
-    SPD.limit, SPD.limitChanged = nil, true
-  elseif not limit and not SPD.limitChanged and ceiling == 20 and SPD.qspeed > ceiling then
+  local ceiling = settings.MaxGlobalTimeDilation
+  if ceiling == 20 and SPD.qspeed > ceiling then
     SPD.limit = {address = settings:GetAddress(), before = ceiling, applied = SPD.qspeed}
     settings.MaxGlobalTimeDilation = SPD.qspeed
     ceiling = settings.MaxGlobalTimeDilation
   end
   return math.min(SPD.qspeed, ceiling)
 end
-local function spdRestore(level)
+spdRestore = function(level)
   if not SPD.written and not SPD.limit then return end
-  local settings = level and level:GetAddress() == SPD.levelAddr and spdFindWS(level)
-  if settings and SPD.written and math.abs(settings.TimeDilation - SPD.written) < 0.01 then settings.TimeDilation = 1 end
+  local settings = level and level:GetAddress() == SPD.levelAddr and live(SPD.ws) and not SPD.ws:HasAnyInternalFlags(EInternalObjectFlags.PendingKill) and SPD.ws
+  if settings and SPD.written and math.abs(settings.TimeDilation - SPD.written) < 0.01 then settings.TimeDilation = SPD.nativeRate end
+  SPD.written, SPD.nativeRate = nil, nil
   spdReleaseLimit(settings)
 end
+local function spdRunRate(settings, level, pawn)
+  if not SPD.timingReady then spdRestore(level); return end
+  local flight = spdInFlight(pawn, level)
+  if SPD.waitProgress or SPD.statics:IsGamePaused(pawn) or now() < SPD.nativeUntil then spdRestore(level); return end
+  local current = settings.TimeDilation
+  if SPD.written then
+    local ceiling = settings.MaxGlobalTimeDilation
+    if math.abs(current - SPD.written) < 0.01 and current <= ceiling and (not SPD.limit or ceiling == SPD.limit.applied)
+      and SPD.writtenFlight == flight and (not flight or (current <= SPD.flightRate+0.1 and current >= math.min(ceiling,SPD.qspeed,SPD.flightRate)-0.6)) then return end
+    spdRestore(level)
+    current = settings.TimeDilation
+  end
+  if current ~= 1 and current ~= 2 then return end
+  local target = flight and math.min(SPD.qspeed, SPD.flightRate, settings.MaxGlobalTimeDilation) or spdQuickRate(settings)
+  if target > current then
+    SPD.nativeRate, SPD.written, SPD.writtenFlight = current, target, flight
+    settings.TimeDilation = target
+    SPD.peak = math.max(SPD.peak, target)
+  end
+end
 function RUNTIME.beforeSpeedMap()
-  if not SPD.limit then return end
+  spdRender(false)
+  if not SPD.written and not SPD.limit then return end
   local world = RUNTIME.world()
   local level = world and world.PersistentLevel
   if live(level) then spdRestore(level) end
 end
 local function spdEnd(level)
-  SPD.fast, SPD.progress, SPD.freeze = false, nil, nil
+  spdRender(false)
+  SPD.fast, SPD.progress, SPD.waitProgress, SPD.setFlag = false, nil, false, false
+  SPD.flight, SPD.flightUntil, SPD.nativeUntil, SPD.scanAt, SPD.writtenFlight = false, 0, 0, 0, nil
+  SPD.flightWindows, SPD.peak = 0, 0
+  SPD.launch = {}
+  SPD.assist, SPD.used, SPD.prefer, SPD.partyAttacks = {}, {N=0,Q=0}, "N", 0
+  SPD.allyTeam, SPD.party, SPD.teamProbe, SPD.frameBudget, SPD.lastFrame, SPD.frameAt = nil, nil, nil, nil, nil, nil
   spdPadInput(false)
   spdMute(false)
   if SPD.active then
     spdRestore(level)
     local dur = SPD.qStart and (os.time() - SPD.qStart) or nil
-    print(string.format("[GamepadTweaks] speed: fight over at %s%s (game re-applied %d times)\n", spdName(SPD.level),
-      dur and string.format(", 速战 %d s", dur) or "", SPD.overwrites))
+    print(string.format("[GamepadTweaks] speed: fight over at %s%s\n", SPD.recovered and "native" or spdName(SPD.level),
+      dur and string.format(", 速战 %d s", dur) or ""))
   end
   SPD.active, SPD.view, SPD.ws, SPD.on, SPD.written, SPD.qStart = false, nil, nil, nil, nil, nil
   SPD.over, SPD.qClock, SPD.seen, SPD.pressView, SPD.presses, SPD.padPresses = false, nil, nil, nil, 0, 0
   SPD.findAt, SPD.fightKey, SPD.pressFight, SPD.pc, SPD.pcAddr, SPD.levelAddr, SPD.instance = 0, nil, nil, nil, nil, nil, nil
-  SPD.result, SPD.newTurn, SPD.recovered, SPD.autoTried, SPD.restoreAuto, SPD.startWait, SPD.resAt = nil, false, false, false, false, nil, -1
+  SPD.result, SPD.newTurn, SPD.recovered, SPD.autoTried, SPD.startWait, SPD.resAt = nil, false, false, false, nil, -1
   spdBadge(0)
 end
 function RUNTIME.endSpeed(level) if SPD.fightKey then spdEnd(level) end end
+local function spdBegin(key, controller, instance, level)
+  spdEnd(level)
+  SPD.fightKey, SPD.pc, SPD.pcAddr, SPD.instance, SPD.levelAddr, SPD.startWait = key, controller, controller:GetAddress(), instance, level:GetAddress(), now()
+end
 -- Always release native effects first. This path must run before any HUD/icon readiness return.
 spdRecover = function(reason)
   if SPD.recovered then return end
   SPD.recovered = true
   SPD.fast, SPD.progress = false, nil
   spdMute(false); spdBadge(0); spdPadInput(false)
-  local wasActive = SPD.active
+  spdRender(false)
   SPD.level, SPD.qStart, SPD.qClock = 1, nil, nil
-  SPD.presses, SPD.padPresses, SPD.restoreAuto = 0, 0, SPD.autoByUs
-  spdRemember(1)
-  print("[GamepadTweaks] speed: recovery -> x1 (" .. reason .. ")\n")
-  local fight, key, controller, instance, level = spdFightPawn()
-  spdRestore(level)
-  SPD.written = nil
-  if wasActive and fight and key == SPD.fightKey and level:GetAddress() == SPD.levelAddr then
-    local settings = spdFindWS(level); if settings then settings.TimeDilation = 1 end
-    if spdAttached(SPD.view, controller, instance) then
-      pcall(spdSetGame, SPD.view, false); pcall(spdAuto, SPD.view, false); SPD.restoreAuto = false
-    end
-  end
+  SPD.presses, SPD.padPresses, SPD.setFlag = 0, 0, false
+  print("[GamepadTweaks] speed: released to native for this fight (" .. reason .. ")\n")
+  local world = RUNTIME.world()
+  local level = world and world.PersistentLevel
+  spdRestore(live(level) and level or nil)
 end
 -- result screen up: the fight is decided, stop holding the speed (the screen's own animations run normally)
 local function spdResult()
@@ -2435,9 +2694,8 @@ local function spdResult()
   return nil
 end
 taskSpeed = function()
-  SPD.freeze = nil
   spdInstallHooks()
-  local fight, key, pc, instance, level = spdFightPawn()
+  local fight, key, pc, instance, level, pawn, world = spdFightPawn()
   local pad = RUNTIME.events; RUNTIME.events = 0
   if not fight then
     if SPD.fightKey then
@@ -2452,48 +2710,45 @@ taskSpeed = function()
   -- A new spectator is a new fight even if the 300 ms poll never saw the field between fights.
   if key ~= SPD.fightKey or SPD.levelAddr ~= level:GetAddress() or SPD.pcAddr ~= pc:GetAddress() then
     local pending, pv = SPD.pressFight == key and SPD.presses or 0, SPD.pressView
-    spdEnd(level)
-    SPD.fightKey, SPD.pc, SPD.pcAddr, SPD.instance, SPD.levelAddr, SPD.startWait = key, pc, pc:GetAddress(), instance, level:GetAddress(), now()
+    spdBegin(key, pc, instance, level)
     SPD.presses, SPD.pressView, SPD.pressFight = pending, pv, key
   end
   if not inFight then inFight, inBattle = true, true; writeBattleFlag() end
-  if not SPD.over then SPD.padPresses = SPD.padPresses + pad end
+  if not SPD.over and not SPD.recovered then SPD.padPresses = SPD.padPresses + pad end
   if now() - SPD.resAt >= 0.12 then
     SPD.resAt, SPD.result = now(), spdResult()
   end
   if SPD.result and not SPD.over then
+    spdRender(false)
     SPD.over, SPD.newTurn, SPD.presses, SPD.padPresses, SPD.fast, SPD.progress = true, false, 0, 0, false, nil
     spdPadInput(false); spdMute(false); spdBadge(0)
     if SPD.active then
-      local settings = spdFindWS(level); if settings then settings.TimeDilation = 1 end
-      spdReleaseLimit(settings)
+      spdRestore(level)
       if (SPD.autoByUs or SPD.autoTried) and spdAttached(SPD.view, pc, instance) then spdAuto(SPD.view, false) end
-      SPD.written = nil
-      if SPD.qClock then print(string.format("[GamepadTweaks] speed: 速战 decided in %.1f s (%s, game re-applied %d times)\n", now() - SPD.qClock, SPD.result, SPD.overwrites)) end
+      if SPD.qClock then print(string.format("[GamepadTweaks] speed: 速战 decided in %.1f s (%s, peak %.1fx, projectile windows %d)\n", now() - SPD.qClock, SPD.result, SPD.peak, SPD.flightWindows)) end
+      if SPD.used.N + SPD.used.Q > 0 then print(string.format("[GamepadTweaks] auto: party committed %d internal, %d movement skills\n", SPD.used.N, SPD.used.Q)) end
     end
   end
   if SPD.over then
     if not SPD.result and SPD.newTurn then
-      spdEnd(level); SPD.fightKey, SPD.pc, SPD.pcAddr, SPD.instance, SPD.levelAddr, SPD.startWait = key, pc, pc:GetAddress(), instance, level:GetAddress(), now()
+      spdBegin(key, pc, instance, level)
     end
     return
   end
-  if SPD.recovered then
-    local available = spdHud(pc, instance)
-    if not available then spdPadInput(false); return end
-    if SPD.restoreAuto then spdAuto(available, false); SPD.restoreAuto = false end
-    spdPadInput(true)
-    if SPD.presses == 0 and SPD.padPresses == 0 then return end
-  end
+  if SPD.recovered then return end
   if SPD.fast then spdReadActions(false) end
-  if SPD.qClock and now() - (SPD.progress or SPD.qClock) >= SPD.qtimeout then spdRecover("no combat activity"); return end
-  if not SPD.active and SPD.startWait and now() - SPD.startWait >= 5 and not SPD.recovered then
-    spdRecover("HUD not ready"); return
+  if SPD.qClock and not SPD.waitProgress and now() - (SPD.progress or SPD.qClock) >= SPD.qtimeout then
+    SPD.waitProgress = true
+    spdRender(false)
+    spdRestore(level); spdMute(false); spdBadge(0)
+    print(string.format("[GamepadTweaks] speed: no combat activity, waiting (peak %.1fx, projectile windows %d, in flight %s)\n", SPD.peak, SPD.flightWindows, tostring(SPD.flight)))
   end
   spdPadInput(true)
   local v = spdHud(pc, instance)
   if not v then
-    if SPD.fast then spdRecover("battle HUD detached") end
+    spdRender(false)
+    spdRestore(level); spdMute(false); spdBadge(0)
+    if SPD.startWait and now() - SPD.startWait >= 5 then spdPadInput(false) end
     return
   end
   local ws = SPD.ws
@@ -2514,9 +2769,10 @@ taskSpeed = function()
     if not hudUp then return end
     SPD.seen = SPD.seen or now()
     if SPD.presses == 0 and SPD.padPresses == 0 and now() - SPD.seen < 0.3 then return end    -- pending presses never get discarded
-    SPD.active, SPD.on, SPD.overwrites, SPD.recovered = true, on, 0, false
+    SPD.active, SPD.on, SPD.setFlag = true, on, true
     SPD.quick = iniNumber("quick_battle", 1) == 1
-    SPD.qspeed = math.max(3, math.min(50, iniNumber("quick_speed", 50)))
+    SPD.qspeed = math.max(3, math.min(160, iniNumber("quick_speed", 160)))
+    SPD.flightRate = 2
     SPD.qtimeout = math.max(5, math.min(30, iniNumber("quick_timeout", 10)))
     SPD.mask = iniNumber("quick_mask", 1) == 1 and SPD.exports ~= nil and SPD.exports[6] ~= nil
     SPD.mute = iniNumber("quick_mute", 1) == 1
@@ -2527,14 +2783,14 @@ taskSpeed = function()
     if m == SPD_Q or SPD.presses > 0 or SPD.padPresses > 0 then SPD.level = m
     else SPD.level = on and 2 or 1 end
     if SPD.level ~= SPD_Q and SPD.autoByUs then spdAuto(v, false) end
-    print(string.format("[GamepadTweaks] speed: fight start, game %s, level %s\n", on and "x2" or "x1", spdName(SPD.level)))
+    print(string.format("[GamepadTweaks] speed: fight start, game %s, level %s, timing hooks %s\n", on and "x2" or "x1", spdName(SPD.level), tostring(SPD.timingReady)))
   end
   local presses = SPD.presses
   SPD.presses = 0
   if SPD.pressView and SPD.pressView ~= v:GetAddress() then presses = 0 end
   presses = presses + SPD.padPresses
   SPD.padPresses = 0
-  if presses > 0 then SPD.recovered = false end                       -- an explicit new press may retry after recovery
+  if presses > 0 then spdRestore(level); SPD.setFlag = true end
   for _ = 1, presses do
     local nxt
     if SPD.level == 1 then nxt = 2
@@ -2543,19 +2799,13 @@ taskSpeed = function()
     SPD.level = nxt; spdRemember(nxt)
     print(string.format("[GamepadTweaks] speed: button -> %s\n", spdName(nxt)))
   end
-  -- Icon refreshes are not user input. Keep the game's persistent flag in sync with our chosen level.
-  -- 速战 uses the game's x1 flag; its actual TimeDilation is held separately below.
   local lvl = SPD.level
-  if presses > 0 or SPD.written == nil then spdSetGame(v, lvl == 2) end
-  SPD.on = spdGameOn(v)
   local autoReady = false
   if lvl == SPD_Q then
     if not SPD.qStart then SPD.qStart, SPD.qClock = os.time(), now() end
     autoReady = spdAuto(v, true)                                      -- never accelerate a still-manual fight
-    if autoReady and not SPD.fast then SPD.progress = now(); spdReadActions(true) end
-    spdMute(autoReady and SPD.mute)
+    if autoReady and not SPD.fast then SPD.progress, SPD.scanAt = now(), 0; spdReadActions(true) end
   else
-    spdMute(false)
     if SPD.qStart then
       SPD.qStart, SPD.qClock = nil, nil
       spdAuto(v, false)
@@ -2563,16 +2813,30 @@ taskSpeed = function()
     end
   end
   SPD.fast = lvl == SPD_Q and autoReady
-  if not SPD.fast then spdReleaseLimit(ws) end
-  local want = (lvl == SPD_Q) and (autoReady and spdQuickRate(ws) or 1) or lvl
-  if math.abs(ws.TimeDilation - want) > 0.01 then
-    if SPD.written then SPD.overwrites = SPD.overwrites + 1 end
-    ws.TimeDilation = want
+  if SPD.setFlag and (lvl ~= SPD_Q or autoReady) and hudUp and (ws.TimeDilation == 1 or ws.TimeDilation == 2)
+    and (not SPD.timingReady or not SPD.statics:IsGamePaused(pawn)) and now() >= SPD.nativeUntil then
+    SPD.setFlag = false
+    spdSetGame(v, lvl == 2)
   end
-  SPD.written = want
-  if lvl == SPD_Q and autoReady and SPD.mask then spdBadge(6)           -- maintained even during cut-ins
-  elseif lvl == SPD_Q and autoReady and hudUp then spdBadge(5)
+  local showQuick = SPD.fast and not SPD.waitProgress and SPD.timingReady
+  spdMute(showQuick and SPD.mute)
+  if showQuick and SPD.mask then spdBadge(6)
+  elseif showQuick and hudUp then spdBadge(5)
   else spdBadge(0) end
+  spdRender(showQuick and SPD.mask, pawn)
+  if SPD.fast and (hudUp or SPD.render) and not SPD.setFlag then
+    local api = SPD.render and SPD.render.api
+    if api then
+      local frame, stamp = api:GetFrameCount(), now()
+      if SPD.lastFrame and frame > SPD.lastFrame and stamp > SPD.frameAt then
+        local real = (stamp - SPD.frameAt) / (frame - SPD.lastFrame)
+        SPD.frameBudget = math.max(real, (SPD.frameBudget or 1/80)*0.82)
+        SPD.flightRate = math.max(1, math.min(10, 0.022 / SPD.frameBudget))
+      end
+      SPD.lastFrame, SPD.frameAt = frame, stamp
+    else SPD.lastFrame, SPD.flightRate = nil, 2 end
+    spdRunRate(ws, level, pawn)
+  else spdRestore(level) end
 end
 
 end -- speed scope
@@ -2697,14 +2961,12 @@ end
 -- ---------------------------------------------------------------- scheduler (20 ms tick)
 -- base tick 20 ms (one game-thread loop for everything; "every" is in ticks)
 local tasks = {
-  { every = 25,  fn = taskCursor },
   { every = 3,   fn = taskMapFlag },
   { every = 100, fn = taskVisited },
   { every = 15,  fn = taskTeleport },
   { every = 15,  fn = taskArrival },
   { every = 50,  fn = taskCmd },
-  { every = 10,  fn = taskScan },
-  { every = 150, fn = taskInteract },
+  { every = 25,  fn = taskInteract },
   { every = 15,  fn = taskBattle },
   { every = 1,   fn = taskPadEv },
   { every = 1,   fn = taskStart },
@@ -2737,6 +2999,7 @@ function RUNTIME.leaveMap(level)
   BAG.observing, BAG.observedGrid, BAG.hidden, BAG.filtered = false, nil, {}, {}
   GIFT.vm, GIFT.root, GIFT.view, GIFT.grid, GIFT.nextRead = nil, nil, nil, nil, 0
   HIDE.vm, HIDE.root, HIDE.view, HIDE.grid, HIDE.info, HIDE.open, bp.open, bp.lit = nil, nil, nil, nil, {}, false, false, {}
+  INTERACT.clear()
   if not sameLevel then lastLevel, WALK.pawn, WALK.team, WALK.originals = nil, nil, nil, {} end
 end
 if RegisterLoadMapPreHook and RegisterLoadMapPostHook then

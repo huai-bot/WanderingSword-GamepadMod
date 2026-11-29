@@ -1,6 +1,6 @@
 # v4.14 观察 screen regression (injected left stick / d-pad / triggers). Requires the 观察 screen to be open.
-$W = 'D:\TOOLS\AWSdata\WanderingSword'
-$DLL = 'D:\TOOLS\AWSdata\WanderingSword\tools\wspad\wspad5.dll'
+$W = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data'
+$DLL = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\Mods\GamepadTweaks\Data\tools\wspad\wspad5.dll'
 $u = New-Object Text.UTF8Encoding $false
 $probe = Get-Content "$W\tools\probe_obsnav.lua" -Raw -Encoding UTF8
 $logPath = 'D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\ue4ss\UE4SS.log'

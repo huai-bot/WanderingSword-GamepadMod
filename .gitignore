@@ -7,7 +7,7 @@ build/
 *.ilk
 *.dll
 
-# runtime files (live in D:\TOOLS\AWSdata\WanderingSword, never commit)
+# runtime files (live in Win64\ue4ss\Mods\GamepadTweaks\Data, never commit)
 *.log
 *.flag
 *.req
