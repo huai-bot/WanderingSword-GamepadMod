@@ -40,6 +40,55 @@ static void TestInteraction() {
     Clear(); Check(!Load(&sphere) && !Load(&hero), "map transition clears registration");
     Check(!InteractionFilter::Init(), "unsupported executable must not patch any callsite");
 }
+static void TestQuickGridGuard() {
+    using namespace QuickGridGuard;
+    Check(!Supported(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))), "grid guard rejects unsupported executable");
+    constexpr size_t size = 0x11000;
+    auto* code = static_cast<unsigned char*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    Check(code != nullptr, "allocate isolated test code");
+    auto native = reinterpret_cast<uintptr_t>(code + 0x490);
+    constexpr unsigned char callee[] = {0x8B,0xC1,0x03,0xC2,0xC3}; // return the sum of the first two arguments
+    memcpy(code + 0x490, callee, sizeof(callee));
+
+    // Model both original call boundaries: r13 and r15 carry the respective
+    // grids; the lookup still receives its ordinary rcx/rdx arguments.
+    constexpr unsigned char enter[] = {0x41,0x55,0x41,0x57,0x48,0x83,0xEC,0x28,0x4D,0x8B,0xE8,0x4D,0x8B,0xF9};
+    constexpr unsigned char leave[] = {0x48,0x83,0xC4,0x28,0x41,0x5F,0x41,0x5D,0xC3};
+    constexpr size_t calls[] = {0x126, 0x165};
+    constexpr Site sites[] = {kScore, kTarget};
+    unsigned char* relays[] = {code + 0x590, code + 0x10490};
+    Edit edits[2] = {};
+    using FakeRange = int (*)(int, int, uintptr_t, uintptr_t);
+    FakeRange ranges[2] = {};
+    for (size_t i = 0; i < 2; ++i) {
+        auto* call = code + calls[i];
+        auto* entry = call - sizeof(enter);
+        int32_t displacement = 0;
+        memcpy(entry, enter, sizeof(enter));
+        Check(Rel32(reinterpret_cast<uintptr_t>(call + 5), native, displacement), "place original test call");
+        *call = 0xE8;
+        memcpy(call + 1, &displacement, sizeof(displacement));
+        memcpy(call + 5, leave, sizeof(leave));
+        ranges[i] = reinterpret_cast<FakeRange>(entry);
+        Check(LowBytes(reinterpret_cast<uintptr_t>(call)) == LowBytes(sites[i].lookupCall), "model original call alignment");
+        Check(WriteRelay(relays[i], native, sites[i].gridTest), "build native grid relay");
+        auto address = reinterpret_cast<uintptr_t>(call), relay = reinterpret_cast<uintptr_t>(relays[i]);
+        Check(!Prepare(address, native, relay + 1, edits[i]), "reject relay that would change both instruction words");
+        Check(Prepare(address, native, relay, edits[i]), "prepare aligned one-word call edit");
+    }
+    DWORD old = 0;
+    Check(VirtualProtect(code, size, PAGE_EXECUTE_READ, &old) && FlushInstructionCache(GetCurrentProcess(), code, size), "publish offline test code");
+    for (size_t i = 0; i < 2; ++i) {
+        auto range = ranges[i];
+        Check(range(19, 23, 0, 0) == 42, "original lookup ignores grid registers");
+        Check(Swap(edits[i]), "install grid guard call redirect");
+        Check(!Swap(edits[i]), "reject replacing a call that no longer has its original bytes");
+        Check(range(19, 23, i == 0, i == 1) == 42, "valid grid preserves original lookup and arguments");
+        Check(range(19, 23, i == 1, i == 0) == 0, "null grid returns native no-result even with the other register set");
+        Check(Swap(edits[i], true) && range(19, 23, 0, 0) == 42, "roll back the first call if the second cannot be installed");
+    }
+    Check(VirtualFree(code, 0, MEM_RELEASE), "release offline test code");
+}
 static void TestInput() {
     physical.Gamepad.wButtons = XINPUT_GAMEPAD_A;
     physical.Gamepad.sThumbRX = 28000; physical.Gamepad.sThumbRY = -27000;
@@ -59,7 +108,7 @@ static void TestInput() {
     Check(!g_menuOpen, "keyboard/gamepad close command remains active");
 }
 int main() {
-    TestInteraction(); TestInput();
+    TestInteraction(); TestQuickGridGuard(); TestInput();
     printf("PASS: %d offline native checks; no game process or player saves accessed\n", checks);
     return 0;
 }

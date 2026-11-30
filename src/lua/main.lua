@@ -1,4 +1,4 @@
-print("[GamepadTweaks] v4.48 loaded\n")
+print("[GamepadTweaks] v4.49 loaded\n")
 -- Everything runs from ONE game-thread loop (LoopInGameThreadWithDelay). Earlier versions queued a new
 -- ExecuteInGameThread callback from several LoopAsync timers; UE4SS 4.0 occasionally frees such a queued
 -- callback early ("Ref was not function") and the game crashes. A single registered loop avoids that.
@@ -2125,6 +2125,7 @@ do
   local e = {}
   for n = 0, 6 do e[n] = package.loadlib(DLLPATH, "wsmod_speed_" .. n) end
   if e[0] then SPD.exports = e end
+  SPD.gridGuard = package.loadlib(DLLPATH, "wsmod_quick_grid_guard")
   SPD.muteOff = package.loadlib(DLLPATH, "wsmod_mute_0")
   SPD.muteOn = package.loadlib(DLLPATH, "wsmod_mute_1")
   SPD.padOff = package.loadlib(DLLPATH, "wsmod_speed_input_0")
@@ -2439,6 +2440,8 @@ end
 local function spdInstallHooks()
   if now() < SPD.hookAt then return end
   SPD.hookAt = now() + 2
+  -- Install on the owning game thread. Invalid AI range requests can outlive a speed change.
+  if SPD.gridGuard then RUNTIME.call(SPD.gridGuard); SPD.gridGuard = nil end
   if not live(SPD.projectileClass) then SPD.projectileClass = StaticFindObject("/Script/JH.AbilityProjectile") end
   if not live(SPD.fightClass) then SPD.fightClass = StaticFindObject("/Script/JH.FightNPC") end
   if not SPD.statics or not SPD.statics:IsValid() then SPD.statics = StaticFindObject("/Script/Engine.Default__GameplayStatics") end

@@ -55,7 +55,7 @@
 1. 安装 UE4SS v4.0.0 到 `<游戏>\Wandering_Sword\Binaries\Win64\`（`dwmapi.dll` + `ue4ss\`）
 2. 编译原生部分：`tools\build.bat`（生成 `build\xinput1_3.dll`）
 3. 正常退出游戏后安装：`powershell -File tools\install.ps1`（默认备份放在 `D:\TOOLS\dshdata\dshbackup\WanderingSword-install_<时间>\`，保留目录结构；可用 `-Backup` 指定已有备份目录，明确不需要备份时用 `-NoBackup`）
-4. 启动游戏。安装时默认关闭两个 UE4SS 日志窗口，但仍写日志：[UE4SS.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/UE4SS.log>) 中应出现 `[GamepadTweaks] v4.48 loaded`，[wsmod.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/Mods/GamepadTweaks/Data/wsmod.log>) 中应出现 `wsmod loaded v4.48`。这些日志只表示加载成功。
+4. 启动游戏。安装时默认关闭两个 UE4SS 日志窗口，但仍写日志：[UE4SS.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/UE4SS.log>) 中应出现 `[GamepadTweaks] v4.49 loaded`，[wsmod.log](<D:/GAME/Wandering Sword/Wandering_Sword/Binaries/Win64/ue4ss/Mods/GamepadTweaks/Data/wsmod.log>) 中应出现 `wsmod loaded v4.49`。进入存档后，`quick grid guard ready` 表示两个原生 AI 判距入口均已安装防护；版本或指令签名不匹配时不会安装，也不会因此改动速战倍率或禁用场景。
 
 卸载：删除 `Win64\xinput1_3.dll`，并在 `ue4ss\Mods\mods.txt` 里把 `GamepadTweaks` 改为 `0`。
 
@@ -99,7 +99,7 @@ tools\test\offline.bat
 python tools\test\verify_interaction.py "D:\GAME\Wandering Sword\Wandering_Sword\Binaries\Win64\JH-Win64-Shipping.exe"
 ```
 
-第一项检查手柄输入、传送面板和交互过滤。第二项只读核对游戏版本和交互过滤签名，供游戏更新时使用。
+第一项检查手柄输入、传送面板、交互过滤和两处 AI 判距的空起点格防护。第二项只读核对游戏版本和交互过滤签名，供游戏更新时使用。
 Lua 还需语法检查。离线检查和 DLL 成功加载均不能替代实机测试，尤其是游戏更新后的兼容性。
 
 ## 目录

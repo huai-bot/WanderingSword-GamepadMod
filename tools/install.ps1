@@ -19,7 +19,7 @@ $dll = Join-Path $root 'build\xinput1_3.dll'
 if (-not (Test-Path $dll)) { throw "build\xinput1_3.dll missing - run tools\build.bat first" }
 # Reject stale builds before replacing installed files.
 $nativeNames = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dll))
-foreach ($marker in @('wsmod loaded v4.48', 'wsmod_interact_sphere', 'wsmod_walk_rebuild')) {
+foreach ($marker in @('wsmod loaded v4.49', 'wsmod_interact_sphere', 'wsmod_walk_rebuild', 'wsmod_quick_grid_guard')) {
   if (-not $nativeNames.Contains($marker)) { throw "Native DLL missing '$marker'; run tools\build.bat first." }
 }
 
